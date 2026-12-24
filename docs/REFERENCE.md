@@ -4,7 +4,7 @@ DeepProfiler is a fork of [spark](https://github.com/lucko/spark) (base commit
 `7296965`, version `1.10.191`, the exact version bundled in Paper 26.3-277) that adds a
 deeper data layer for resource attribution and incident analysis. It is built as an
 external Bukkit plugin `spark` and selected with the Paper flag
-`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.192` (base
+`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.193` (base
 `v1.10-191` plus the deep-profiler release).
 
 This document is the complete reference. [README](../README.md) has the quick start.
@@ -14,7 +14,7 @@ This document is the complete reference. [README](../README.md) has the quick st
 Paper bundles spark as `me.lucko.spark.paper.*` inside the server jar, so there is no
 optional plugin jar to replace. Paper's `SparksFly` bootstrap skips the bundled command
 only when `paper.preferSparkPlugin=true` is set; otherwise the built-in flavor owns
-`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.192.jar` and the
+`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.193.jar` and the
 server must be started with:
 
 ```text
@@ -35,9 +35,9 @@ cd repos/spark
 
 Outputs:
 
-- `spark-bukkit/build/libs/DeepProfiler-1.10.192.jar` — plugin jar
-  (`plugins/DeepProfiler-1.10.192.jar`, keep no duplicate spark jar and empty `update/`)
-- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.192.jar` — analysis CLI
+- `spark-bukkit/build/libs/DeepProfiler-1.10.193.jar` — plugin jar
+  (`plugins/DeepProfiler-1.10.193.jar`, keep no duplicate spark jar and empty `update/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.193.jar` — analysis CLI
 
 ## Data format and compatibility
 
@@ -120,11 +120,11 @@ installed sink, it invokes the Bukkit plugin `spark` reflectively through
 ## `spark-deep-cli`
 
 ```text
-java -jar DeepProfiler-CLI-1.10.192.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.192.jar timeline <profile> [--from ms] [--to ms] [--json out]
-java -jar DeepProfiler-CLI-1.10.192.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.192.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.192.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.193.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.193.jar timeline <profile> [--from ms] [--to ms] [--json out]
+java -jar DeepProfiler-CLI-1.10.193.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.193.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.193.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
 ```
 
 - **summary**: self/inclusive frames, sources/owner rollup, scheduler tasks, thread

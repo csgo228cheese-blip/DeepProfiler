@@ -32,5 +32,5 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            spark-bukkit/build/libs/DeepProfiler-1.10.192.jar
-            spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.192.jar
+            spark-bukkit/build/libs/DeepProfiler-1.10.193.jar
+            spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.193.jar

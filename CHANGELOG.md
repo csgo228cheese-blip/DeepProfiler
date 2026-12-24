@@ -1,9 +1,15 @@
 # Changelog
 
-## 1.10.192 — 2026-12-24
+## 1.10.193 — 2026-12-24
 
 Initial DeepProfiler release: fork of [spark](https://github.com/lucko/spark) `1.10.191`
 (`7296965`) for Paper 26.3.
+
+### Fixed
+
+- Plugin description in `plugin.yml` is quoted/colon-free so Paper 26.3 accepts the jar
+  (`Invalid plugin.yml: mapping values are not allowed here`); the broken 1.10.192 build
+  was never usable and was replaced by this release.
 
 ### Added
 

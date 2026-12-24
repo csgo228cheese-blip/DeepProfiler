@@ -1,7 +1,7 @@
 # DeepProfiler: a fork of spark, built as an external plugin named "spark".
 name: spark
 version: ${pluginVersion}
-description: ${pluginDescription}
+description: "${pluginDescription}"
 author: Luck and contributors
 website: https://github.com/csgo228cheese-blip/DeepProfiler
 main: me.lucko.spark.bukkit.BukkitSparkPlugin

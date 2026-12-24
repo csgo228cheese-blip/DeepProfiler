@@ -8,7 +8,7 @@ import org.gradle.api.tasks.testing.logging.TestLogEvent
 
 allprojects {
     group = 'me.lucko'
-    version = '1.10.192'
+    version = '1.10.193'
 }
 
 subprojects {
@@ -21,9 +21,9 @@ subprojects {
         baseVersion = '1.10'
         // DeepProfiler follows the spark plugin version it is based on (1.10.191)
         // plus the fork release; pinned so a clean clone builds without git tags.
-        patchVersion = '192'
+        patchVersion = '193'
         pluginVersion = baseVersion + '.' + patchVersion
-        pluginDescription = 'DeepProfiler: a deep profiling fork of spark for Paper 26.3.'
+        pluginDescription = 'DeepProfiler - a deep profiling fork of spark for Paper 26.3.'
 
         applyExcludes = { Jar jarTask ->
             jarTask.exclude 'module-info.class'

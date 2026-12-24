@@ -34,12 +34,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DeepProfiler-plugin
-          path: spark-bukkit/build/libs/DeepProfiler-1.10.192.jar
+          path: spark-bukkit/build/libs/DeepProfiler-1.10.193.jar
           if-no-files-found: error
 
       - name: Upload CLI jar
         uses: actions/upload-artifact@v4
         with:
           name: DeepProfiler-cli
-          path: spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.192.jar
+          path: spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.193.jar
           if-no-files-found: error
