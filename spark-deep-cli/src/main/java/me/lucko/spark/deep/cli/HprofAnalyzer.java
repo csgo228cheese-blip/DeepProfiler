@@ -23,14 +23,8 @@ package me.lucko.spark.deep.cli;
 import me.lucko.spark.common.sampler.deep.DeepAnalysis;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.MappedByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -205,7 +199,7 @@ final class HprofAnalyzer {
         final Map<String, String> classSources;
         final int topObjects;
 
-        MappedByteBuffer buf;
+        HprofSource source;
         int idSize;
         long timestampMs;
 
@@ -236,68 +230,65 @@ final class HprofAnalyzer {
             this.file = file;
             this.classSources = classSources == null ? Collections.emptyMap() : classSources;
             this.topObjects = Math.max(1, topObjects);
-            try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
-                long size = ch.size();
-                if (size > Integer.MAX_VALUE) {
-                    throw new IOException("HPROF files larger than 2 GiB are not supported by this mapped reader");
-                }
-                this.buf = ch.map(FileChannel.MapMode.READ_ONLY, 0, size);
-                this.buf.order(ByteOrder.BIG_ENDIAN);
-            }
+            this.source = new HprofSource(file);
         }
 
         HeapSummary run() throws IOException {
-            parseHeader();
-            pass1();
-            prepareClasses();
-            pass2();
+            try {
+                parseHeader();
+                pass1();
+                prepareClasses();
+                pass2();
+            } finally {
+                this.source.close();
+            }
             return analyseGraph();
         }
 
         void parseHeader() throws IOException {
-            if (this.buf.limit() < 32) {
+            if (this.source.size() < 32) {
                 throw new IOException("file too short");
             }
             byte[] head = new byte[16];
-            for (int i = 0; i < head.length; i++) head[i] = this.buf.get(i);
+            for (int i = 0; i < head.length; i++) head[i] = this.source.get(i);
             String magic = new String(head, StandardCharsets.ISO_8859_1);
             if (!magic.startsWith("JAVA PROFILE")) {
                 throw new IOException("not an HPROF file");
             }
             int zero = -1;
-            for (int i = 0; i < Math.min(64, this.buf.limit()); i++) {
-                if (this.buf.get(i) == 0) {
+            for (int i = 0; i < Math.min(64, this.source.size()); i++) {
+                if (this.source.get(i) == 0) {
                     zero = i;
                     break;
                 }
             }
             if (zero < 0) throw new IOException("malformed HPROF header");
-            this.idSize = this.buf.getInt(zero + 1);
-            this.timestampMs = this.buf.getLong(zero + 5);
+            this.idSize = this.source.getInt(zero + 1);
+            this.timestampMs = this.source.getLong(zero + 5);
             if (this.idSize != 4 && this.idSize != 8) throw new IOException("unsupported id size " + this.idSize);
         }
 
-        long recordStart() {
+        long recordStart() throws IOException {
             int zero = -1;
             for (int i = 0; i < 64; i++) {
-                if (this.buf.get(i) == 0) { zero = i; break; }
+                if (this.source.get(i) == 0) { zero = i; break; }
             }
             return zero + 1 + 4 + 8;
         }
 
-        long getId(long pos) {
+        long getId(long pos) throws IOException {
             if (this.idSize == 8) {
-                return this.buf.getLong((int) pos);
+                return this.source.getLong(pos);
             }
-            return this.buf.getInt((int) pos) & 0xffffffffL;
+            return this.source.getInt(pos) & 0xffffffffL;
         }
 
         void pass1() throws IOException {
-            long limit = this.buf.limit();
+            long limit = this.source.size();
             long pos = recordStart();
             while (pos + 9 <= limit) {
-                int tag = this.buf.get((int) pos) & 0xff;
-                long len = this.buf.getInt((int) pos + 5) & 0xffffffffL;
+                int tag = this.source.get(pos) & 0xff;
+                long len = this.source.getInt(pos + 5) & 0xffffffffL;
                 long body = pos + 9;
                 long end = body + len;
                 if (end > limit) {
@@ -307,7 +298,7 @@ final class HprofAnalyzer {
                     long sid = getId(body);
                     byte[] bytes = new byte[(int) (end - body - this.idSize)];
                     for (int i = 0; i < bytes.length; i++) {
-                        bytes[i] = this.buf.get((int) (body + this.idSize + i));
+                        bytes[i] = this.source.get((body + this.idSize + i));
                     }
                     this.strings.put(sid, new String(bytes, StandardCharsets.UTF_8));
                 } else if (tag == TAG_LOAD_CLASS) {
@@ -317,7 +308,7 @@ final class HprofAnalyzer {
                 } else if (tag == TAG_HEAP_DUMP || tag == TAG_HEAP_DUMP_SEGMENT) {
                     long p = body;
                     while (p < end) {
-                        int st = this.buf.get((int) p) & 0xff;
+                        int st = this.source.get(p) & 0xff;
                         long next;
                         if (st == SUB_CLASS_DUMP) {
                             next = parseClassDump(p + 1);
@@ -340,18 +331,18 @@ final class HprofAnalyzer {
             long superId = getId(p); p += this.idSize;
             long loaderId = getId(p); p += this.idSize;
             p += 4L * this.idSize; // signers, protection domain, reserved x2
-            int instanceSize = this.buf.getInt((int) p); p += 4;
-            int cpCount = this.buf.getShort((int) p) & 0xffff; p += 2;
+            int instanceSize = this.source.getInt(p); p += 4;
+            int cpCount = this.source.getShort(p) & 0xffff; p += 2;
             for (int i = 0; i < cpCount; i++) {
                 p += 2;
-                int type = this.buf.get((int) p) & 0xff; p += 1;
+                int type = this.source.get(p) & 0xff; p += 1;
                 p += valueSize(type);
             }
-            int staticCount = this.buf.getShort((int) p) & 0xffff; p += 2;
+            int staticCount = this.source.getShort(p) & 0xffff; p += 2;
             LongList staticRefs = new LongList();
             for (int i = 0; i < staticCount; i++) {
                 p += this.idSize; // name id
-                int type = this.buf.get((int) p) & 0xff; p += 1;
+                int type = this.source.get(p) & 0xff; p += 1;
                 int size = valueSize(type);
                 if (type == 2) {
                     long ref = getId(p);
@@ -359,11 +350,11 @@ final class HprofAnalyzer {
                 }
                 p += size;
             }
-            int fieldCount = this.buf.getShort((int) p) & 0xffff; p += 2;
+            int fieldCount = this.source.getShort(p) & 0xffff; p += 2;
             byte[] fieldTypes = new byte[fieldCount];
             for (int i = 0; i < fieldCount; i++) {
                 p += this.idSize;
-                fieldTypes[i] = this.buf.get((int) p); p += 1;
+                fieldTypes[i] = this.source.get(p); p += 1;
             }
             ClassInfo info = new ClassInfo();
             info.classId = cid;
@@ -413,37 +404,37 @@ final class HprofAnalyzer {
                     q += 4;
                     q += 6L * this.idSize;
                     q += 4;
-                    int cp = this.buf.getShort((int) q) & 0xffff; q += 2;
+                    int cp = this.source.getShort(q) & 0xffff; q += 2;
                     for (int i = 0; i < cp; i++) {
                         q += 2;
-                        int t = this.buf.get((int) q) & 0xff; q += 1;
+                        int t = this.source.get(q) & 0xff; q += 1;
                         q += valueSize(t);
                     }
-                    int sf = this.buf.getShort((int) q) & 0xffff; q += 2;
+                    int sf = this.source.getShort(q) & 0xffff; q += 2;
                     for (int i = 0; i < sf; i++) {
                         q += this.idSize;
-                        int t = this.buf.get((int) q) & 0xff; q += 1;
+                        int t = this.source.get(q) & 0xff; q += 1;
                         q += valueSize(t);
                     }
-                    int nf = this.buf.getShort((int) q) & 0xffff; q += 2;
+                    int nf = this.source.getShort(q) & 0xffff; q += 2;
                     q += (long) nf * (this.idSize + 1);
                     return q;
                 }
                 case SUB_INSTANCE_DUMP: {
                     long q = p + this.idSize + 4 + this.idSize;
-                    int nbytes = this.buf.getInt((int) q);
+                    int nbytes = this.source.getInt(q);
                     return q + 4 + (nbytes & 0xffffffffL);
                 }
                 case SUB_OBJ_ARRAY_DUMP: {
                     long q = p + this.idSize + 4;
-                    int n = this.buf.getInt((int) q); q += 4;
+                    int n = this.source.getInt(q); q += 4;
                     q += this.idSize;
                     return q + (long) n * this.idSize;
                 }
                 case SUB_PRIM_ARRAY_DUMP: {
                     long q = p + this.idSize + 4;
-                    int n = this.buf.getInt((int) q); q += 4;
-                    int et = this.buf.get((int) q) & 0xff; q += 1;
+                    int n = this.source.getInt(q); q += 4;
+                    int et = this.source.get(q) & 0xff; q += 1;
                     if (et < 0 || et >= PRIM_SIZE.length || PRIM_SIZE[et] == 0) {
                         throw new IOException("unknown primitive array type " + et);
                     }
@@ -513,18 +504,18 @@ final class HprofAnalyzer {
         }
 
         void pass2() throws IOException {
-            long limit = this.buf.limit();
+            long limit = this.source.size();
             long pos = recordStart();
             while (pos + 9 <= limit) {
-                int tag = this.buf.get((int) pos) & 0xff;
-                long len = this.buf.getInt((int) pos + 5) & 0xffffffffL;
+                int tag = this.source.get(pos) & 0xff;
+                long len = this.source.getInt(pos + 5) & 0xffffffffL;
                 long body = pos + 9;
                 long end = body + len;
                 if (end > limit) break;
                 if (tag == TAG_HEAP_DUMP || tag == TAG_HEAP_DUMP_SEGMENT) {
                     long p = body;
                     while (p < end) {
-                        int st = this.buf.get((int) p) & 0xff;
+                        int st = this.source.get(p) & 0xff;
                         long next;
                         if (st == SUB_INSTANCE_DUMP) {
                             next = readInstance(p + 1);
@@ -593,7 +584,7 @@ final class HprofAnalyzer {
             long oid = getId(p); p += this.idSize;
             p += 4; // stack serial
             long cid = getId(p); p += this.idSize;
-            int nbytes = this.buf.getInt((int) p); p += 4;
+            int nbytes = this.source.getInt(p); p += 4;
             long payload = p;
             this.ids.add(oid);
             this.classKeys.add(classKeyFor(cid));
@@ -616,7 +607,7 @@ final class HprofAnalyzer {
         long readObjArray(long p) throws IOException {
             long oid = getId(p); p += this.idSize;
             p += 4;
-            int n = this.buf.getInt((int) p); p += 4;
+            int n = this.source.getInt(p); p += 4;
             long cid = getId(p); p += this.idSize;
             this.ids.add(oid);
             this.classKeys.add(classKeyFor(cid));
@@ -638,8 +629,8 @@ final class HprofAnalyzer {
         long readPrimArray(long p) throws IOException {
             long oid = getId(p); p += this.idSize;
             p += 4;
-            int n = this.buf.getInt((int) p); p += 4;
-            int et = this.buf.get((int) p) & 0xff; p += 1;
+            int n = this.source.getInt(p); p += 4;
+            int et = this.source.get(p) & 0xff; p += 1;
             if (et < 0 || et >= PRIM_SIZE.length || PRIM_SIZE[et] == 0) {
                 throw new IOException("unknown primitive array type " + et);
             }

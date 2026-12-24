@@ -104,6 +104,7 @@ public final class DeepProfileCollector {
     private final boolean allocLiveOnly;
     private final int onlyTicksOver;
     private final ThreadDumper threadDumper;
+    private final ThreadDumper spikeBurstThreadDumper;
     private final ThreadGrouper threadGrouper;
     private final String engineName;
     private final String engineVersion;
@@ -195,6 +196,14 @@ public final class DeepProfileCollector {
         this.allocLiveOnly = allocLiveOnly;
         this.onlyTicksOver = onlyTicksOver;
         this.threadDumper = threadDumper;
+        ThreadDumper burstDumper = threadDumper;
+        if (burstDumper == null || burstDumper == ThreadDumper.ALL) {
+            ThreadDumper defaultDumper = platform.getPlugin().getDefaultThreadDumper();
+            if (defaultDumper != null && defaultDumper != ThreadDumper.ALL) {
+                burstDumper = defaultDumper;
+            }
+        }
+        this.spikeBurstThreadDumper = burstDumper == null ? ThreadDumper.ALL : burstDumper;
         this.threadGrouper = threadGrouper;
         this.engineName = engineName;
         this.engineVersion = engineVersion;
@@ -270,15 +279,22 @@ public final class DeepProfileCollector {
         }
 
         if (!this.background) {
-            try {
-                this.jvmRecorder = this.bridge.createJvmEventRecorder();
-                if (this.jvmRecorder != null) {
-                    this.jvmRecorder.start();
-                }
-            } catch (Throwable t) {
-                this.platform.getPlugin().log(Level.WARNING, "Failed to start JVM event recorder", t);
-                this.jvmRecorder = null;
+            startJvmRecorderLocked();
+        }
+    }
+
+    private void startJvmRecorderLocked() {
+        if (this.jvmRecorder != null || this.stopped) {
+            return;
+        }
+        try {
+            this.jvmRecorder = this.bridge.createJvmEventRecorder();
+            if (this.jvmRecorder != null) {
+                this.jvmRecorder.start();
             }
+        } catch (Throwable t) {
+            this.platform.getPlugin().log(Level.WARNING, "Failed to start JVM event recorder", t);
+            this.jvmRecorder = null;
         }
     }
 
@@ -457,6 +473,11 @@ public final class DeepProfileCollector {
         this.autoReason = safeReason;
         this.autoOffsetMs = offset;
         this.autoPostSeconds = Math.max(0, postSeconds);
+        if (this.background) {
+            // Foreground profiles record JFR from the start; background/auto
+            // captures start a bounded recording only at trigger time.
+            startJvmRecorderLocked();
+        }
         this.autoDetails.clear();
         if (details != null) {
             this.autoDetails.putAll(details);
@@ -902,7 +923,10 @@ public final class DeepProfileCollector {
         final ThreadMXBean threadBean = ManagementFactory.getThreadMXBean();
         ScheduledFuture<?> samplerTask = this.burstExecutor.scheduleAtFixedRate(() -> {
             try {
-                ThreadInfo[] dumps = this.threadDumper.dumpThreads(threadBean);
+                // Dumping every thread at the burst interval adds load exactly when
+                // the server is lagging. When --thread * is active, limit the burst
+                // to the platform's default dumper (the Server thread on Paper).
+                ThreadInfo[] dumps = this.spikeBurstThreadDumper.dumpThreads(threadBean);
                 burst.sample(this.samples, dumps, System.nanoTime(), this.startNanos, this.config.maxSpikeBurstSamples(), this.spikeBurstSamples);
             } catch (Throwable t) {
                 burst.error = t.toString();

@@ -29,7 +29,7 @@ public final class DeepProfileConfig {
     public static final int DEFAULT_SPIKE_THRESHOLD_MS = 100;
     public static final int DEFAULT_SPIKE_PREROLL_TICKS = 100;
     public static final int DEFAULT_SPIKE_BURST_DURATION_MS = 2000;
-    public static final int DEFAULT_SPIKE_BURST_INTERVAL_MS = 1;
+    public static final int DEFAULT_SPIKE_BURST_INTERVAL_MS = 5;
     public static final int DEFAULT_DEEP_RESOLUTION_MS = 1000;
     public static final int DEFAULT_WORLD_SAMPLE_INTERVAL_TICKS = 20;
     public static final int DEFAULT_WORLD_SNAPSHOT_INTERVAL_TICKS = 600;

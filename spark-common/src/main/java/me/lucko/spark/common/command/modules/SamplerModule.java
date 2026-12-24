@@ -307,8 +307,9 @@ public class SamplerModule implements CommandModule {
             return;
         } catch (RuntimeException e) {
             restartBackgroundAfterFailedStart(platform, stoppedBackground);
-            platform.getPlugin().log(Level.SEVERE, "Failed to start profiler", e);
-            resp.replyPrefixed(text("Failed to start profiler: " + e.getMessage(), RED));
+            String message = friendlyProfilerError(e);
+            platform.getPlugin().log(Level.SEVERE, "Failed to start profiler: " + message, e);
+            resp.replyPrefixed(text("Failed to start profiler: " + message, RED));
             return;
         }
 
@@ -353,6 +354,29 @@ public class SamplerModule implements CommandModule {
                 handleUpload(platform, resp, s, exportProps, saveToFile);
             });
         }
+    }
+
+    private static String friendlyProfilerError(Throwable error) {
+        String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        StringBuilder all = new StringBuilder();
+        Throwable current = error;
+        int guard = 0;
+        while (current != null && guard++ < 8) {
+            all.append(' ').append(current.getClass().getName()).append(' ').append(current.getMessage());
+            current = current.getCause();
+        }
+        String lower = all.toString().toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("failed to create cpu timer") || lower.contains("perf_event_open")
+                || lower.contains("perf events") || lower.contains("perf_event")) {
+            return message + ". async-profiler perf/CPU timer is unavailable in this environment " +
+                    "(container/WSL without perf_event_open). Use --event wall, or enable perf_event_open / " +
+                    "run on a Linux host that allows perf events.";
+        }
+        if (lower.contains("unexpected response")) {
+            return message + ". Check the async-profiler message in the server log; if perf/CPU events are blocked, " +
+                    "use --event wall.";
+        }
+        return message;
     }
 
     private static void restartBackgroundAfterFailedStart(SparkPlatform platform, boolean stoppedBackground) {

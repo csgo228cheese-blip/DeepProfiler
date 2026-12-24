@@ -112,27 +112,37 @@ public class BackgroundSamplerManager {
 
         int interval = this.configuration.getInteger(OPTION_INTERVAL, 10);
 
-        String sourceTag = this.configuration.getString("deepProfileTag", "");
-        if (sourceTag.isEmpty() && this.configuration.getBoolean("deepAutoCaptureEnabled", false)) {
-            sourceTag = this.configuration.getString("deepAutoCaptureTag", "");
-        }
-        me.lucko.spark.common.sampler.deep.DeepProfileConfig deepConfig =
-                me.lucko.spark.common.sampler.deep.DeepProfileConfig.defaults()
-                        .launchReason("background")
-                        .sourceTag(sourceTag)
-                        .deepResolutionMs(this.configuration.getInteger("deepResolutionMs",
-                                me.lucko.spark.common.sampler.deep.DeepProfileConfig.DEFAULT_DEEP_RESOLUTION_MS));
-
         Sampler sampler = new SamplerBuilder()
               .background(true)
               .threadDumper(threadDumper)
               .threadGrouper(threadGrouper)
               .samplingInterval(interval)
               .forceJavaSampler(forceJavaEngine)
-              .deepConfig(deepConfig)
+              .deepConfig(buildDeepConfig("background"))
               .start(this.platform);
 
         this.platform.getSamplerContainer().setActiveSampler(sampler);
+    }
+
+    /**
+     * Builds the deep collection configuration for background/auto-capture
+     * samplers from the spark config file. All background deep features can be
+     * disabled or tuned without restarting a manual profile.
+     */
+    public me.lucko.spark.common.sampler.deep.DeepProfileConfig buildDeepConfig(String launchReason) {
+        String sourceTag = this.configuration.getString("deepProfileTag", "");
+        if (sourceTag.isEmpty() && this.configuration.getBoolean("deepAutoCaptureEnabled", false)) {
+            sourceTag = this.configuration.getString("deepAutoCaptureTag", "");
+        }
+        return me.lucko.spark.common.sampler.deep.DeepProfileConfig.defaults()
+                .enabled(this.configuration.getBoolean("deepBackgroundEnabled", true))
+                .launchReason(launchReason)
+                .sourceTag(sourceTag)
+                .slowTickSamples(this.configuration.getBoolean("deepBackgroundSlowTickSamples", true))
+                .worldTracking(this.configuration.getBoolean("deepBackgroundWorldTracking", true))
+                .spikeBurstEnabled(this.configuration.getBoolean("deepBackgroundSpikeBurst", true))
+                .deepResolutionMs(this.configuration.getInteger("deepResolutionMs",
+                        me.lucko.spark.common.sampler.deep.DeepProfileConfig.DEFAULT_DEEP_RESOLUTION_MS));
     }
 
 }

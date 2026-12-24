@@ -345,8 +345,8 @@ public final class DeepAutoCaptureManager implements AutoCloseable {
         if (this.platform.getBackgroundSamplerManager().restartBackgroundSampler()) {
             return;
         }
-        DeepProfileConfig deep = DeepProfileConfig.defaults()
-                .launchReason("background")
+        DeepProfileConfig deep = this.platform.getBackgroundSamplerManager()
+                .buildDeepConfig("background")
                 .sourceTag(this.tag)
                 .spikePreRollTicks(this.preSeconds * 20);
         Sampler sampler = new SamplerBuilder()

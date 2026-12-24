@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.10.194 — 2026-12-24
+
+Follow-up release from the 1.10.193 review.
+
+### Changed
+
+- Spike burst defaults to a 5 ms interval (was 1 ms) and follows the platform default
+  thread dumper (Server thread on Paper) even when the profile uses `--thread *`, so it
+  no longer dumps every thread at the moment the server is lagging.
+- Background/auto-capture deep collection is configurable from `plugins/spark/config.json`:
+  `deepBackgroundEnabled`, `deepBackgroundSpikeBurst`, `deepBackgroundSlowTickSamples`,
+  `deepBackgroundWorldTracking` (plus existing `deepResolutionMs`, `deepProfileTag`);
+  auto-capture monitor sampler uses the same settings.
+- Auto-captured profiles now contain JFR safepoint/JIT events: a bounded recording starts
+  at auto-trigger and is collected when the capture is exported; foreground profiles
+  continue to record from start.
+- HPROF reader replaced the 2 GiB-capped mapped buffer with a chunked 16 MiB stream
+  reader using long positions (`HprofSource`), so `heap summary`/`heap diff` accept dumps
+  larger than 2 GiB (heap still scales with graph size; compressed dumps unsupported).
+  Verified identical counts on the 808 MB / 10M-object dump and with a sparse >2 GiB
+  cross-chunk test.
+- Async-profiler CPU-timer/perf failures now return a clear hint to use `--event wall`
+  or enable `perf_event_open` on the host (in addition to restarting the background
+  profiler).
+
+### Verified
+
+- Unit tests green (`HprofSourceTest` added). Live Windows/Java: auto-capture on forced GC
+  saved a profile with 993 JFR events and `source=auto-jfr`; `--thread *` profile with a
+  203 ms slow tick produced a 5 ms burst (401 samples) with all burst samples on the
+  Server thread; streaming heap summary produced the same reachable/shallow numbers as
+  the mapped reader.
+
 ## 1.10.193 — 2026-12-24
 
 Initial DeepProfiler release: fork of [spark](https://github.com/lucko/spark) `1.10.191`

@@ -29,6 +29,8 @@ repositories {
 }
 
 processResources {
+    inputs.property('pluginVersion', project.pluginVersion)
+    inputs.property('pluginDescription', project.pluginDescription)
     from(sourceSets.main.resources.srcDirs) {
         expand (
                 'pluginVersion': project.pluginVersion,
