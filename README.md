@@ -30,7 +30,7 @@ read with the bundled `DeepProfiler CLI` (`summary`, `timeline`, `diff`, `heap`)
 | Allocation & locks | Allocation rate timeline and class histogram, allocations by stack/source/plugin, contended lock classes and durations |
 | JVM events | Safepoint and JIT compilation timeline/summary via JFR (`jdk.SafepointBegin`, `jdk.Compilation`) |
 | Metadata | Runtime/JVM flags (redacted), cgroup, server settings, config SHA-256 hashes, initial/final world snapshots, overhead counters |
-| Auto-capture | Trigger background captures on MSPT, 1-minute TPS, GC pause or schedule; rotation, tags, pre-roll; bounded JFR recording starts at auto-trigger so saved incident profiles include safepoint/JIT events |
+| Auto-capture | Trigger background captures on MSPT, 1-minute TPS, GC pause or schedule; rotation, tags, pre-roll; bounded rolling JFR (maxAge 60 s / maxSize 32 MiB) runs with the background sampler so saved incident profiles include safepoint/JIT events from before the trigger |
 | Marker API | `SparkProfiler.addMarker(label)` / `addMarker(category, label)`, works from other plugins without a hard dependency |
 | CLI | `summary` (JSON/Markdown, arbitrary windows, filters), `timeline`, `diff`, and HPROF heap analysis with Lengauer-Tarjan dominators, retained sizes, static caches, top arrays, classloader/plugin breakdown and allocation-profile correlation |
 | Heap diff | Compare two HPROF dumps by retained/shallow growth per class/source, plus top retained objects |
@@ -48,9 +48,9 @@ Full flag/command/CLI reference: **[docs/REFERENCE.md](docs/REFERENCE.md)**.
 
 ## Install
 
-1. Download `DeepProfiler-1.10.194.jar` (plugin) and `DeepProfiler-CLI-1.10.194.jar` (CLI)
+1. Download `DeepProfiler-1.10.195.jar` (plugin) and `DeepProfiler-CLI-1.10.195.jar` (CLI)
    from [Releases](https://github.com/csgo228cheese-blip/DeepProfiler/releases/latest).
-2. Put the plugin in `plugins/DeepProfiler-1.10.194.jar`. Remove any other jar that
+2. Put the plugin in `plugins/DeepProfiler-1.10.195.jar`. Remove any other jar that
    declares plugin name `spark` and make sure `plugins/update/` is empty.
 3. Start the server with the Paper flag:
 
@@ -61,8 +61,8 @@ Full flag/command/CLI reference: **[docs/REFERENCE.md](docs/REFERENCE.md)**.
 4. Verify `logs/latest.log` contains:
 
    ```text
-   [spark] Loading server plugin spark v1.10.194
-   [spark] Enabling spark v1.10.194
+   [spark] Loading server plugin spark v1.10.195
+   [spark] Enabling spark v1.10.195
    [spark] Using Paper ServerTickStartEvent for tick monitoring
    [spark] Starting background profiler...
    ```
@@ -81,11 +81,11 @@ Start a 30-second profile and inspect it:
 The profile is written to `plugins/spark/profile-<time>.sparkprofile`. Analyse it:
 
 ```bash
-java -jar DeepProfiler-CLI-1.10.194.jar summary plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.195.jar summary plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
   --window 15 --top 15 --json report.json --markdown report.md
-java -jar DeepProfiler-CLI-1.10.194.jar timeline plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.195.jar timeline plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
   --json timeline.json
-java -jar DeepProfiler-CLI-1.10.194.jar diff old.sparkprofile new.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.195.jar diff old.sparkprofile new.sparkprofile \
   --window 60 --top 20 --json diff.json --markdown diff.md
 ```
 
@@ -112,9 +112,10 @@ java -jar DeepProfiler-CLI-1.10.194.jar diff old.sparkprofile new.sparkprofile \
 Auto-captured profiles are saved as `plugins/spark/auto/auto-<timestamp>-<reason>.sparkprofile`
 and rotated to `--keep` newest files. Settings persist in `plugins/spark/config.json`
 under `deepAutoCapture*`. Enabling auto-capture restarts the background sampler so the
-tag and pre-roll apply immediately. A bounded JFR recording is started when the trigger
-fires and stopped when the auto profile is exported, so auto-captured profiles include
-safepoint/JIT events without keeping an unbounded recording alive in the background.
+tag and pre-roll apply immediately. The background sampler runs a bounded rolling JFR
+recording (`maxAge` 60 s, `maxSize` 32 MiB) from collector start and stops it when the
+auto profile is exported, so incident profiles include safepoint/JIT events from before
+the trigger (even if the spike itself was caused by a safepoint or JIT compilation).
 
 Background deep collection is configurable in `plugins/spark/config.json`:
 
@@ -124,6 +125,7 @@ Background deep collection is configurable in `plugins/spark/config.json`:
 | `deepBackgroundSpikeBurst` | `true` | Post-spike high-rate burst for background/auto profiles |
 | `deepBackgroundSlowTickSamples` | `true` | Slow-tick stack samples in background profiles |
 | `deepBackgroundWorldTracking` | `true` | World/entity/chunk samples (`20` ticks) and snapshots (`600` ticks) |
+| `deepBackgroundJfrEvents` | `true` | Rolling JFR safepoint/JIT events (60 s / 32 MiB) for background/auto profiles |
 | `deepResolutionMs` | `1000` | Deep sample bucket width |
 | `deepProfileTag` | `""` | Source tag for background profiles when auto-capture is off |
 | `backgroundProfilerThreadDumper` | `default` | Set to `"all"` so auto profiles include worker/Netty threads instead of only the Server thread |
@@ -169,9 +171,9 @@ or background/auto-captured profile.
 ### Heap analysis
 
 ```bash
-java -Xmx5G -jar DeepProfiler-CLI-1.10.194.jar heap summary heapdump.hprof --top 20 \
+java -Xmx5G -jar DeepProfiler-CLI-1.10.195.jar heap summary heapdump.hprof --top 20 \
   --profile alloc.sparkprofile --json heap.json --markdown heap.md
-java -Xmx5G -jar DeepProfiler-CLI-1.10.194.jar heap diff old.hprof new.hprof \
+java -Xmx5G -jar DeepProfiler-CLI-1.10.195.jar heap diff old.hprof new.hprof \
   --top 20 --json heap-diff.json --markdown heap-diff.md
 ```
 
@@ -213,9 +215,10 @@ supported (pass an uncompressed dump).
   background profiler is restored). They should be smoke-tested once on a production Linux
   kernel.
 - **Background/auto profiles:** foreground profiles record JFR from start; background
-  profiles start JFR only when auto-capture triggers and stop it at export (no unbounded
-  background recording). Background deep collection and burst can be tuned/disabled with
-  the `deepBackground*` keys above.
+  profiles keep a rolling JFR capped at 60 s / 32 MiB from background start and stop it
+  at export, so pre-trigger safepoint/JIT events are included within that window and the
+  recording stays bounded. Background deep collection, JFR and burst can be
+  tuned/disabled with the `deepBackground*` keys above.
 - **GC events:** collected from `GarbageCollectionNotificationInfo` (verified with G1,
   the JDK 25 default used on the server); collectors that do not emit GC notifications
   will produce no GC timeline entries.
@@ -241,8 +244,8 @@ supported (pass an uncompressed dump).
 
 Outputs:
 
-- `spark-bukkit/build/libs/DeepProfiler-1.10.194.jar` (plugin; put in `plugins/`)
-- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.194.jar` (CLI)
+- `spark-bukkit/build/libs/DeepProfiler-1.10.195.jar` (plugin; put in `plugins/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.195.jar` (CLI)
 
 `spark-common` compiles for Java 8, `spark-bukkit` for Java 25 (Paper 26.3), and
 `spark-deep-cli` for Java 17. Tested with JDK 25.0.5.1.
@@ -265,9 +268,10 @@ Outputs:
   allocation correlation, heap diff and a sparse >2 GiB chunk-boundary reader test.
 - Live Paper 26.3-277 (Windows, built-in Java engine): foreground profile with marker and
   forced major GCs (GC events, slow tick with attributed samples, JFR safepoint/JIT,
-  spike burst); auto-capture on GC with retention, tag and JFR events from the trigger
-  window; `--thread *` profile where the burst stays Server-thread-only at 5 ms; thread
-  filters; 808 MB HPROF summary/diff (identical reachable/shallow counts with the
+  spike burst); auto-capture on GC with retention, tag and JFR events including
+  pre-trigger JIT events (offsets 54/68/2838 ms before a trigger at 4226 ms) from the
+  rolling buffer; `--thread *` profile where the burst stays Server-thread-only at 5 ms;
+  thread filters; 808 MB HPROF summary/diff (identical reachable/shallow counts with the
   chunked reader).
 - Live Paper 26.3-277 (Linux/WSL1, async-profiler 4.5): async `wall`, `alloc` (6.29 MB /
   5 classes in 15 s) and `lock --thread *` (contended `java.lang.Object` 19.54 s / 13

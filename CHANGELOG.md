@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.10.195 — 2026-12-24
+
+### Changed
+
+- Background/auto JFR is now a **rolling recording** with `maxAge=60 s` and
+  `maxSize=32 MiB`, started with the background sampler and collected at export, instead
+  of starting at trigger time. Auto profiles now contain safepoint/JIT events from
+  before the trigger (important when the spike itself was caused by a safepoint or JIT
+  compilation); disk/memory remain bounded.
+- New `deepBackgroundJfrEvents` config key (default `true`) to disable background JFR.
+
+### Verified
+
+- Live Windows/Java: auto-capture via forced GC contained pre-trigger JIT events at
+  offsets 54/68/2838 ms before a trigger at 4226 ms (JVM summary 1299 safepoints +
+  97 compilations).
+
 ## 1.10.194 — 2026-12-24
 
 Follow-up release from the 1.10.193 review.

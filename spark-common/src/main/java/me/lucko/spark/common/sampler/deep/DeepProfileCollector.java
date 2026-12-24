@@ -278,7 +278,10 @@ public final class DeepProfileCollector {
             }
         }
 
-        if (!this.background) {
+        if (!this.background || this.config.jvmEvents()) {
+            // Foreground profiles record for the whole run; background samplers
+            // keep a bounded rolling JFR (maxAge/maxSize in JfrJvmEventRecorder)
+            // so auto-captures contain safepoint/JIT events from before the trigger.
             startJvmRecorderLocked();
         }
     }
@@ -473,9 +476,9 @@ public final class DeepProfileCollector {
         this.autoReason = safeReason;
         this.autoOffsetMs = offset;
         this.autoPostSeconds = Math.max(0, postSeconds);
-        if (this.background) {
-            // Foreground profiles record JFR from the start; background/auto
-            // captures start a bounded recording only at trigger time.
+        if (this.background && this.config.jvmEvents()) {
+            // Normally already running as a rolling recording from collector
+            // start; start it here only if it could not be created earlier.
             startJvmRecorderLocked();
         }
         this.autoDetails.clear();

@@ -59,6 +59,7 @@ public final class DeepProfileConfig {
     private int maxSlowTicks = DEFAULT_MAX_SLOW_TICKS;
     private boolean slowTickSamples = true;
     private boolean worldTracking = true;
+    private boolean jvmEvents = true;
     private boolean markerSink = true;
     private java.util.List<String> threadInclude = java.util.Collections.emptyList();
     private java.util.List<String> threadExclude = java.util.Collections.emptyList();
@@ -89,6 +90,7 @@ public final class DeepProfileConfig {
         copy.maxSlowTicks = this.maxSlowTicks;
         copy.slowTickSamples = this.slowTickSamples;
         copy.worldTracking = this.worldTracking;
+        copy.jvmEvents = this.jvmEvents;
         copy.markerSink = this.markerSink;
         copy.threadInclude = new java.util.ArrayList<>(this.threadInclude);
         copy.threadExclude = new java.util.ArrayList<>(this.threadExclude);
@@ -290,6 +292,15 @@ public final class DeepProfileConfig {
 
     public DeepProfileConfig worldTracking(boolean worldTracking) {
         this.worldTracking = worldTracking;
+        return this;
+    }
+
+    public boolean jvmEvents() {
+        return this.jvmEvents;
+    }
+
+    public DeepProfileConfig jvmEvents(boolean jvmEvents) {
+        this.jvmEvents = jvmEvents;
         return this;
     }
 

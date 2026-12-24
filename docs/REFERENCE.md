@@ -4,7 +4,7 @@ DeepProfiler is a fork of [spark](https://github.com/lucko/spark) (base commit
 `7296965`, version `1.10.191`, the exact version bundled in Paper 26.3-277) that adds a
 deeper data layer for resource attribution and incident analysis. It is built as an
 external Bukkit plugin `spark` and selected with the Paper flag
-`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.194` (base
+`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.195` (base
 `v1.10-191` plus the deep-profiler release).
 
 This document is the complete reference. [README](../README.md) has the quick start.
@@ -14,7 +14,7 @@ This document is the complete reference. [README](../README.md) has the quick st
 Paper bundles spark as `me.lucko.spark.paper.*` inside the server jar, so there is no
 optional plugin jar to replace. Paper's `SparksFly` bootstrap skips the bundled command
 only when `paper.preferSparkPlugin=true` is set; otherwise the built-in flavor owns
-`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.194.jar` and the
+`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.195.jar` and the
 server must be started with:
 
 ```text
@@ -35,9 +35,9 @@ cd repos/spark
 
 Outputs:
 
-- `spark-bukkit/build/libs/DeepProfiler-1.10.194.jar` — plugin jar
-  (`plugins/DeepProfiler-1.10.194.jar`, keep no duplicate spark jar and empty `update/`)
-- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.194.jar` — analysis CLI
+- `spark-bukkit/build/libs/DeepProfiler-1.10.195.jar` — plugin jar
+  (`plugins/DeepProfiler-1.10.195.jar`, keep no duplicate spark jar and empty `update/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.195.jar` — analysis CLI
 
 ## Data format and compatibility
 
@@ -101,6 +101,7 @@ Background/auto sampler deep options (`plugins/spark/config.json`):
 | `deepBackgroundSpikeBurst` | `true` | Post-spike burst for background/auto profiles |
 | `deepBackgroundSlowTickSamples` | `true` | Slow-tick stacks for background/auto profiles |
 | `deepBackgroundWorldTracking` | `true` | World/entity/chunk samples and snapshots |
+| `deepBackgroundJfrEvents` | `true` | Rolling JFR safepoint/JIT events (60 s / 32 MiB) for background profiles |
 | `deepResolutionMs` | `1000` | Deep bucket width |
 | `deepProfileTag` | `""` | Background source tag |
 | `backgroundProfilerThreadDumper` | `default` | `"all"` to include worker threads in background/auto profiles |
@@ -120,9 +121,10 @@ Background/auto sampler deep options (`plugins/spark/config.json`):
     all thresholds are persisted in `plugins/spark/config.json` as `deepAutoCapture*`.
   - saves `plugins/spark/auto/auto-<timestamp>-<reason>.sparkprofile`, rotates to
     `--keep`, and restarts the background profiler with the pre-roll/tag applied.
-  - a bounded JFR recording starts at trigger time and stops at export, so auto-captured
-    profiles include safepoint/JIT events for the trigger/post window without keeping an
-    unbounded background recording.
+  - a bounded rolling JFR recording (maxAge 60 s, maxSize 32 MiB) starts with the
+    background sampler and stops at export, so auto-captured profiles include
+    pre-trigger and post-trigger safepoint/JIT events within that window without keeping
+    an unbounded recording. `deepBackgroundJfrEvents: false` disables it.
 
 ### Marker API
 
@@ -140,11 +142,11 @@ installed sink, it invokes the Bukkit plugin `spark` reflectively through
 ## `spark-deep-cli`
 
 ```text
-java -jar DeepProfiler-CLI-1.10.194.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.194.jar timeline <profile> [--from ms] [--to ms] [--json out]
-java -jar DeepProfiler-CLI-1.10.194.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.194.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.194.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.195.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.195.jar timeline <profile> [--from ms] [--to ms] [--json out]
+java -jar DeepProfiler-CLI-1.10.195.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.195.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.195.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
 ```
 
 - **summary**: self/inclusive frames, sources/owner rollup, scheduler tasks, thread
@@ -208,11 +210,14 @@ java -jar DeepProfiler-CLI-1.10.194.jar heap diff    <a.hprof> <b.hprof> [--top 
     background profile (67 KB), proving recovery. `--event ctimer` fails the same way.
   - Invalid timeout (`<= 10 s`) no longer stops the background profiler because argument
     validation now runs before stopping it.
-  - On Windows/Java local live run after 1.10.194 changes: auto-capture on forced major GC
-    produced `mode=auto`, `source=auto-jfr`, 1 GC event, JFR safepoints 922 + compilations
-    71 (993 recorded) in the auto profile; a `--thread *` profile with a 203 ms slow tick
-    captured a 401-sample burst at interval 5 ms with every burst sample on the Server
-    thread (while thread states included all threads).
+  - On Windows/Java local live run after 1.10.195 changes: auto-capture on forced major GC
+    produced an auto profile with rolling JFR events from before the trigger (JIT events
+    at offsets 54/68/2838 ms before a trigger at 4226 ms; JVM summary 1299 safepoints +
+    97 compilations), plus 1 GC event and `mode=auto`; a `--thread *` profile with a
+    203 ms slow tick captured a 401-sample burst at interval 5 ms with every burst sample
+    on the Server thread (while thread states included all threads). Under 1.10.194 the
+    trigger-window JFR had 993 events; 1.10.195 extends them into the 60 s pre-trigger
+    window.
 
 ## Known limitations
 
@@ -222,9 +227,10 @@ java -jar DeepProfiler-CLI-1.10.194.jar heap diff    <a.hprof> <b.hprof> [--top 
   kernel lacks `perf_event_open` and CPU timers (async-profiler: `Failed to create CPU
   timer`). They should be smoke-tested once on a real Linux kernel (production host).
 - JFR safepoint/JIT capture: foreground profiles record from start; background profiles
-  start JFR at auto-capture trigger and stop at export (bounded post-trigger window).
-  Background deep collection, slow-tick samples, world tracking and spike burst are
-  tunable/disableable through `deepBackground*` config keys.
+  keep a rolling recording capped at 60 s / 32 MiB from background start and stop it at
+  export, so pre-trigger events within that window are included and memory/disk stay
+  bounded. Background deep collection, JFR, slow-tick samples, world tracking and spike
+  burst are tunable/disableable through `deepBackground*` config keys.
 - GC events rely on `GarbageCollectionNotificationInfo` (verified with G1, the JDK 25
   default); collectors that do not emit notifications yield no GC timeline entries.
 - Entity types/player names exist only in periodic world snapshots (600 ticks by default),

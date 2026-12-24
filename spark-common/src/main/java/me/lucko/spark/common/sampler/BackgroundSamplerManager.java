@@ -140,6 +140,7 @@ public class BackgroundSamplerManager {
                 .sourceTag(sourceTag)
                 .slowTickSamples(this.configuration.getBoolean("deepBackgroundSlowTickSamples", true))
                 .worldTracking(this.configuration.getBoolean("deepBackgroundWorldTracking", true))
+                .jvmEvents(this.configuration.getBoolean("deepBackgroundJfrEvents", true))
                 .spikeBurstEnabled(this.configuration.getBoolean("deepBackgroundSpikeBurst", true))
                 .deepResolutionMs(this.configuration.getInteger("deepResolutionMs",
                         me.lucko.spark.common.sampler.deep.DeepProfileConfig.DEFAULT_DEEP_RESOLUTION_MS));

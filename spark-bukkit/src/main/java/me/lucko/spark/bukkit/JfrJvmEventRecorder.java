@@ -42,6 +42,10 @@ import java.util.List;
  */
 final class JfrJvmEventRecorder implements DeepPlatformBridge.JvmEventRecorder {
 
+    /** Rolling window kept for background/auto-capture samplers. */
+    private static final Duration MAX_AGE = Duration.ofSeconds(60);
+    private static final long MAX_SIZE = 32L * 1024L * 1024L;
+
     private Recording recording;
     private Path file;
     private boolean started;
@@ -57,6 +61,11 @@ final class JfrJvmEventRecorder implements DeepPlatformBridge.JvmEventRecorder {
             Recording r = new Recording();
             r.setName("spark-deep-jvm");
             r.setDestination(path);
+            // Bound background recordings: JFR discards chunks older than 60 s
+            // or beyond 32 MiB, so a long-running server keeps only the recent
+            // pre-trigger window while auto-capture can export it.
+            r.setMaxAge(MAX_AGE);
+            r.setMaxSize(MAX_SIZE);
             r.enable("jdk.SafepointBegin").withThreshold(Duration.ZERO);
             r.enable("jdk.Compilation").withThreshold(Duration.ZERO);
             r.start();
