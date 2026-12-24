@@ -1,0 +1,50 @@
+# Changelog
+
+## 1.10.192 — 2026-12-24
+
+Initial DeepProfiler release: fork of [spark](https://github.com/lucko/spark) `1.10.191`
+(`7296965`) for Paper 26.3.
+
+### Added
+
+- Deep profile extension (`spark.DeepProfileData`, `SamplerData.deep_profile = 9`) with a
+  unified timeline: GC events + memory-pool usage, ticks, world/entity/chunk/player
+  samples, markers, triggers, JFR safepoint/JIT compilations.
+- Per-tick histogram (p50/p95/p99/p99.9/max, >50/100/200/500 ms), slow ticks with
+  attributed sample stacks, spike captures with pre-roll ring buffer, context events,
+  world counts and high-rate post-spike burst.
+- Sample buckets with configurable resolution, thread states (active vs wall, cores),
+  native leaves, source/plugin/scheduler-task attribution.
+- Execution event choice `--event wall|cpu|ctimer`; thread include/exclude regexes;
+  improved JVM thread grouping.
+- Allocation rate timeline/class histogram with stack/source attribution (`--alloc`,
+  `--alloc-live-only`) and lock class/duration statistics (`--lock`).
+- Extended metadata: runtime/JVM flags (redacted), cgroup, server settings, config
+  SHA-256 hashes, plugin list, initial/final world snapshots, overhead counters.
+- Auto-capture manager and commands (`/spark autoprofiler`): MSPT/TPS/GC/schedule
+  triggers, pre-roll, post duration, retention, tags; `/spark deep status|marker`.
+- `me.lucko.spark.api.deep.SparkProfiler` marker API with reflective Bukkit bridge.
+- `spark-deep-cli`: `summary`, `timeline`, `diff`, `heap summary` (HPROF 1.0.2,
+  Lengauer-Tarjan dominators/retained, static caches, classloader/plugin breakdown,
+  allocation-profile correlation) and `heap diff`.
+- DeepProfiler reference documentation (`docs/REFERENCE.md`).
+
+### Fixed
+
+- Failed foreground profiler start (for example `--event cpu` without CPU-timer support)
+  now logs a clear error and restarts the background profiler instead of leaving the
+  server without a profiler; argument validation no longer stops the background profiler.
+- Allocation/lock profiles: thread-state active/wall metrics are marked `applicable=false`
+  instead of reporting byte/nanosecond values as milliseconds/cores; metadata `event`
+  is `alloc`/`lock` respectively.
+- `me.lucko.spark` package frames are consistently attributed to the `spark` source.
+- Paper 26.3 datapack statistics collection no longer calls relocated Adventure methods.
+
+### Verified
+
+- Unit tests green; live Paper 26.3-277 on Windows (Java engine) and Linux/WSL1
+  (async-profiler 4.5: `wall`, `alloc`, contended `lock --thread *`, external markers);
+  CPU/ctimer cannot run on WSL1 (missing `perf_event_open`/CPU timer) and need a real
+  Linux kernel smoke test.
+- 808 MB HPROF dump (~10M reachable objects): summary ~12–16 s, heap diff ~29 s with
+  `-Xmx5G`.

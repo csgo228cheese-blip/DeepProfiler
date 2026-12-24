@@ -1,0 +1,44 @@
+plugins {
+    id 'com.gradleup.shadow'
+}
+
+dependencies {
+    implementation project(':spark-common')
+    implementation 'com.google.protobuf:protobuf-java:4.36.2'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'com.google.guava:guava:33.3.1-jre'
+
+    testImplementation platform('org.junit:junit-bom:5.11.0')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+}
+
+shadowJar {
+    archiveFileName = "DeepProfiler-CLI-${project.pluginVersion}.jar"
+    archiveClassifier = ''
+    manifest {
+        attributes 'Main-Class': 'me.lucko.spark.deep.cli.DeepCli'
+    }
+    exclude 'spark-native/**'
+    exclude 'META-INF/maven/**'
+    exclude 'META-INF/proguard/**'
+    exclude 'module-info.class'
+}
+
+jar {
+    manifest {
+        attributes 'Main-Class': 'me.lucko.spark.deep.cli.DeepCli'
+    }
+}
+
+artifacts {
+    archives shadowJar
+}

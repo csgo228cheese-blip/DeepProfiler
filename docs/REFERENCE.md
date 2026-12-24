@@ -1,0 +1,207 @@
+# DeepProfiler reference (Paper 26.3)
+
+DeepProfiler is a fork of [spark](https://github.com/lucko/spark) (base commit
+`7296965`, version `1.10.191`, the exact version bundled in Paper 26.3-277) that adds a
+deeper data layer for resource attribution and incident analysis. It is built as an
+external Bukkit plugin `spark` and selected with the Paper flag
+`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.192` (base
+`v1.10-191` plus the deep-profiler release).
+
+This document is the complete reference. [README](../README.md) has the quick start.
+
+## Why the JVM flag is required
+
+Paper bundles spark as `me.lucko.spark.paper.*` inside the server jar, so there is no
+optional plugin jar to replace. Paper's `SparksFly` bootstrap skips the bundled command
+only when `paper.preferSparkPlugin=true` is set; otherwise the built-in flavor owns
+`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.192.jar` and the
+server must be started with:
+
+```text
+java -Dpaper.preferSparkPlugin=true -Xmx2G -XX:+UseG1GC -jar paper.jar --nogui
+```
+
+The fork loads only `spark-api`, `spark-common`, `spark-bukkit`, and `spark-deep-cli`
+(`settings.gradle`); `spark-common` stays Java 8, while `spark-bukkit` targets Java 25
+and Paper API `26.3.build.277-stable`.
+
+## Build
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Java\jdk-25.0.5.1'
+cd repos/spark
+./gradlew :spark-bukkit:shadowJar :spark-deep-cli:shadowJar :spark-common:test :spark-deep-cli:test --no-daemon
+```
+
+Outputs:
+
+- `spark-bukkit/build/libs/DeepProfiler-1.10.192.jar` — plugin jar
+  (`plugins/DeepProfiler-1.10.192.jar`, keep no duplicate spark jar and empty `update/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.192.jar` — analysis CLI
+
+## Data format and compatibility
+
+- `spark_deep.proto` defines `DeepProfileData` (format `spark-deep`, version 1) stored
+  in `SamplerData.deep_profile = 9`. Classic tree, metadata, windows, and upload remain
+  intact; an unmodified spark viewer ignores the unknown field.
+- Deep data includes frames, sample buckets (resolution configurable, default 1 s),
+  ticks + percentiles, slow ticks with sample stacks, spike captures (pre-roll ring,
+  context events, world counts, high-rate post-spike burst), GC events with memory-pool
+  before/after usage, world/entity/chunk/player samples and snapshots, markers,
+  triggers, thread states, allocation rate/class histogram, lock classes, plugin/task
+  attribution, safepoint/JIT events, native leaves, runtime/server settings/config
+  hashes, overhead counters, and auto-capture state.
+- The companion CLI reads both deep and classic profiles and ships HPROF analysis.
+
+## User-facing additions
+
+### Profiler flags (`/spark profiler start ...`)
+
+Existing flags keep working (`--timeout` must be > 10 seconds, `--save-to-file`,
+`--alloc`, `--lock`, `--only-ticks-over`, `--thread`, `--regex`, `--combine-all`,
+`--not-combined`, `--interval`, `--force-java-sampler`, `--alloc-live-only`, ...).
+
+New deep flags:
+
+| Flag | Meaning |
+|---|---|
+| `--event wall\|cpu\|ctimer` | Async-profiler execution event (non-wall requires async-profiler) |
+| `--thread-include <regex>` / `--thread-exclude <regex>` | Case-insensitive substring regex include/exclude filters (repeatable) |
+| `--tag <text>` | Source tag stored in metadata |
+| `--deep-resolution <ms>` | Sample bucket width (default 1000) |
+| `--slow-tick-threshold <ms>` | Slow tick threshold (default 50) |
+| `--slow-tick-samples` / `--no-slow-tick-samples` | Capture sample stacks per slow tick (default on) |
+| `--spike-threshold <ms>` | Tick/spike trigger threshold (default 100) |
+| `--spike-preroll <ticks>` | Tick ring buffer size kept for spike captures (default 100) |
+| `--spike-burst-ms <ms>` / `--spike-burst-interval <ms>` | Post-spike high-rate burst (default 2000 ms / 1 ms) |
+| `--no-spike-burst` | Disable burst |
+| `--no-deep` | Classic profile only |
+
+Thread grouping (`by-pool`) now also groups JVM thread names such as
+`C2 CompilerThread0`, `G1 Conc#1`, and `GC Thread#0`.
+
+Spark's default thread dumper on Paper profiles only the **Server thread** (this is
+standard spark behaviour and also applies to Java/async/lock/alloc modes). Pass
+`--thread *` (optionally with `--thread-include`/`--thread-exclude`) when worker
+threads, Netty, GC or plugin threads are needed; lock profiling of plugin worker
+contention requires `--thread *` because its default filter is also the Server thread.
+
+Invalid flags/timeouts are rejected before the background profiler is stopped. If a
+foreground profiler fails to start (for example `--event cpu` on a kernel without CPU
+timer support), the background profiler is restarted automatically and a clear error is
+returned instead of leaving the server without a profiler.
+
+### Deep commands
+
+- `/spark deep status` — active collector counters (ticks, slow ticks, GC, spikes,
+  overhead) and effective configuration.
+- `/spark deep marker --message <text> [--category <name>]` — marker into the active
+  timeline.
+- `/spark autoprofiler status|enable|disable|list` — automatic background capture:
+  - `enable [--mspt n] [--tps n] [--gc n] [--post n] [--keep n] [--interval n] [--tag text] [--pre n]`
+  - triggers: MSPT, 1-minute TPS drop, GC pause, optional schedule; enabled/disabled and
+    all thresholds are persisted in `plugins/spark/config.json` as `deepAutoCapture*`.
+  - saves `plugins/spark/auto/auto-<timestamp>-<reason>.sparkprofile`, rotates to
+    `--keep`, and restarts the background profiler with the pre-roll/tag applied.
+
+### Marker API
+
+`spark-api` adds `me.lucko.spark.api.deep.SparkProfiler`:
+
+```java
+SparkProfiler.addMarker("my-plugin", "started heavy task");
+SparkProfiler.addMarker("simple label"); // category "custom"
+```
+
+The class is dependency-free and safe to bundle in another plugin: if its copy has no
+installed sink, it invokes the Bukkit plugin `spark` reflectively through
+`BukkitSparkPlugin.addDeepMarker(category, label)`.
+
+## `spark-deep-cli`
+
+```text
+java -jar DeepProfiler-CLI-1.10.192.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.192.jar timeline <profile> [--from ms] [--to ms] [--json out]
+java -jar DeepProfiler-CLI-1.10.192.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.192.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.192.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
+```
+
+- **summary**: self/inclusive frames, sources/owner rollup, scheduler tasks, thread
+  state (active vs wall, cores), plugin/source stats, optional alloc/lock/native, GC,
+  tick histogram, JVM safepoint/JIT summaries, world trackers, arbitrary window/range,
+  `--root` stack root filter and `--thread` filter. Classic profiles fall back to tree
+  aggregation. JSON schema `spark-deep-summary/1`.
+- **timeline**: unified chronological events (slow ticks, spikes, GC, safepoints, JIT
+  compiles, markers, triggers, world snapshots) with time/duration filters.
+- **diff**: overall/window/class/source/plugin/task/state deltas, metadata changes
+  (plugins, runtime, server settings) and profile hash comparison.
+- **heap summary**: streaming HPROF 1.0.2 parser + Lengauer-Tarjan dominators + retained
+  sizes. Reports sources/plugins/classloaders, top classes shallow/retained, top
+  retained objects with dominator chain and top dominated children, biggest arrays, top
+  static caches (class objects), and optional correlation with an allocation profile's
+  `alloc_classes` (alloc bytes/count, heap instances, shallow/retained). JSON schema
+  `spark-deep-heap/1`.
+- **heap diff**: two dumps, class/source deltas by retained/shallow and top retained
+  objects of B. JSON schema `spark-deep-heap-diff/1`.
+- HPROF limits: dumps larger than 2 GiB are rejected by the mapped Java reader; give the
+  CLI enough heap (`-Xmx5G` used for the 808 MB / 10M-object smoke dump, ~12–16 s parse).
+
+## Verification performed (2026-12-24)
+
+- `:spark-common:test` and `:spark-deep-cli:test` green (including collector, slow-tick
+  Java backfill, allocation/lock modes, spike burst, marker API, analysis windows,
+  filters, thread grouping, synthetic HPROF dominators, heap correlation/diff).
+- Live on local Paper `26.3-277-1f0289c` with `-Dpaper.preferSparkPlugin=true`:
+  - `spark profiler start --timeout 15 --save-to-file --tag final-live`, marker during
+    capture, forced major GCs: profile captured 300 ticks, 2 GC events (328 ms total,
+    181 ms max old), slow tick with 3 attributed samples, safepoints/JIT events (JFR),
+    1 marker, spike capture with 2001-sample burst; CLI summary/timeline render all.
+  - `/spark deep marker` + classic viewer fields present; no datapack/statistics errors.
+  - `/spark autoprofiler enable --gc 50 --post 3 --keep 1 --tag auto-smoke --pre 5`:
+    two GC triggers saved auto profiles, retention kept only the newest, profile has
+    `launch_reason=auto`, `source=auto-smoke`, `auto_capture.trigger_reason=gc_pause`.
+  - `--thread * --thread-include Server --thread-exclude Netty`: filtered dumper metadata
+    and only matching threads in samples (regex is substring, case-insensitive).
+- Heap summary and diff verified on the workspace's 808 MB `Spark profiles/heapdump.hprof`
+  (~10M reachable objects, 482.55 MB shallow, summary ~12 s, diff ~29 s).
+- **Linux / WSL1 verification** (Ubuntu 24.04 WSL1, kernel `4.4.0-26100-Microsoft`,
+  Temurin JDK 25.0.5.1, Paper 26.3-277, async-profiler 4.5 loaded from the plugin):
+  - `--event wall`: async profile saved (487 KB), engine async 4.5, JFR safepoint/JIT
+    events and marker present, thread states SLEEPING/RUNNABLE with correct active/wall.
+  - `--alloc`: allocation profiler ran and exported; 6.29 MB / 5 sampled classes in
+    15 s (0.35–0.4 MB/s), class histogram, allocations by stack/source/plugin, ticks and
+    JFR events; metadata `mode=allocation, event=alloc`; thread-state cores correctly
+    omitted for non-execution modes.
+  - `--lock`: idle run saved 0 contended locks; with a test plugin (3 worker threads
+    contending on a monitor, markers every 10 ticks, `--thread *`) captured
+    `java.lang.Object` 19.54 s / 13 events plus `DeepProfileCollector` 0.12 ms / 1 event;
+    30 markers from the plugin's bundled `SparkProfiler` copy arrived via the reflective
+    Bukkit bridge. (Without `--thread *`, lock profiling only sees the Server thread.)
+  - Failed `--event cpu` on WSL1: async-profiler reports `Failed to create CPU timer`
+    (WSL1 `perf_event_open` returns EINVAL); the command logs a clear error, restarts
+    the background profiler (`Restarted the background profiler after a failed profiler
+    start.`), and `spark profiler stop --save-to-file` then saves the restarted
+    background profile (67 KB), proving recovery. `--event ctimer` fails the same way.
+  - Invalid timeout (`<= 10 s`) no longer stops the background profiler because argument
+    validation now runs before stopping it.
+
+## Known limitations
+
+- Local Windows server: async-profiler is unavailable, so only the built-in Java engine
+  runs (wall-clock execution). On Linux/WSL1 async wall, allocation and lock modes were
+  verified live; `--event cpu|ctimer` could not be exercised on WSL1 because the WSL1
+  kernel lacks `perf_event_open` and CPU timers (async-profiler: `Failed to create CPU
+  timer`). They should be smoke-tested once on a real Linux kernel (production host).
+- JFR safepoint/JIT capture is enabled for foreground profiles; background/auto-capture
+  samplers skip it to avoid an unbounded long-running recording.
+- In allocation mode the profile still carries sample buckets/tree and source/plugin
+  rollup in bytes (useful), but thread-state active/wall attribution is not meaningful
+  and is reported as `applicable=false`.
+- Java-engine slow-tick stacks use a bounded backfill buffer for runnable/blocked/server
+  thread samples because Java dumps are processed before the tick-end event; async
+  engine profiles attribute precisely after interval registration.
+- Standard spark viewer/upload remains compatible but does not render deep fields; use
+  the CLI (a viewer fork is future work).
+- Heap shallow sizes follow HPROF record payload sizes (same convention as the prior
+  Python analyzer); retained sizes are computed from the reachability graph.

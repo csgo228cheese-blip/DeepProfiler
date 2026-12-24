@@ -1,0 +1,11 @@
+.gradle/
+build/
+out/
+run/
+.idea/
+*.iml
+.DS_Store
+*.sparkprofile
+*.hprof
+*.jfr
+logs/

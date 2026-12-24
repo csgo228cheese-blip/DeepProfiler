@@ -1,0 +1,16 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'DeepProfiler'
+// DeepProfiler targets Paper 26.3 only; the other spark platform modules are
+// intentionally omitted so the plugin can be built without resolving mod loaders.
+include (
+        'spark-api',
+        'spark-bukkit',
+        'spark-common',
+        'spark-deep-cli',
+)

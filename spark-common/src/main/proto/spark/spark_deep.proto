@@ -1,0 +1,343 @@
+syntax = "proto3";
+
+package spark;
+
+option java_package = "me.lucko.spark.proto";
+option java_outer_classname = "SparkDeepProtos";
+
+// Deep-profile extension carried in SamplerData.deep_profile (field 9).
+// The schema is deliberately additive and self-describing: classic viewers
+// ignore the unknown SamplerData field and continue to render the regular tree.
+message DeepProfileData {
+  string format = 1;          // always "spark-deep"
+  int32 format_version = 2;   // 1
+  DeepMetadata metadata = 3;
+  repeated Frame frames = 4;
+  repeated GcEvent gc_events = 5;
+  repeated Tick ticks = 6;
+  TickSummary tick_summary = 7;
+  repeated TimelineEvent timeline = 8;
+  repeated WorldSample world_samples = 9;
+  repeated Marker markers = 10;
+  repeated SpikeCapture spikes = 11;
+  repeated SlowTick slow_ticks = 12;
+  repeated AllocBucket alloc_buckets = 13;
+  repeated AllocClass alloc_classes = 14;
+  repeated SampleBucket sample_buckets = 15;
+  repeated ThreadStateStat thread_states = 16;
+  repeated PluginStat plugin_stats = 17;
+  repeated LockClass lock_classes = 18;
+  SafepointSummary safepoint_summary = 19;
+  repeated SafepointEvent safepoint_events = 20;
+  CompilationSummary compilation_summary = 21;
+  repeated CompilationEvent compilation_events = 22;
+  NativeSummary native_summary = 23;
+  map<string, string> class_sources = 24;
+  ProfilerOverhead overhead = 25;
+  AutoCaptureState auto_capture = 26;
+  repeated TriggerRecord triggers = 27;
+  repeated ScheduledTaskStat scheduled_tasks = 28;
+}
+
+message DeepMetadata {
+  string source = 1;              // free-form tag, e.g. "prod" / "test"
+  string launch_reason = 2;       // manual, background, auto, ...
+  string mode = 3;                // execution / allocation / lock
+  string event = 4;               // wall / cpu / ctimer / alloc / lock
+  string engine = 5;              // async / java
+  string engine_version = 6;
+  double sampling_interval = 7;   // raw value as passed to the profiler
+  string sampling_interval_unit = 8; // ms or bytes
+  string sample_value_unit = 9;   // unit of SampleEntry.value / ThreadStateStat.value: us, ns, bytes
+  string thread_dumper_type = 10; // ALL / SPECIFIC / REGEX / FILTERED
+  repeated string thread_include = 11;
+  repeated string thread_exclude = 12;
+  string thread_grouper = 13;     // BY_NAME / BY_POOL / AS_ONE
+  bool background = 14;
+  bool ignore_sleeping = 15;
+  bool allocation_live_only = 16;
+  int32 only_ticks_over = 17;     // -1 when unused
+  bool deep_enabled = 18;
+  int32 slow_tick_threshold_ms = 19;
+  int32 spike_threshold_ms = 20;
+  int32 spike_preroll_ticks = 21;
+  bool spike_burst_enabled = 22;
+  int32 spike_burst_duration_ms = 23;
+  int32 spike_burst_interval_ms = 24;
+  int32 deep_resolution_ms = 25;
+  int64 start_wall_time_ms = 26;
+  int64 duration_ms = 27;
+  string platform_name = 28;
+  string platform_version = 29;
+  string minecraft_version = 30;
+  string spark_version = 31;
+  map<string, string> runtime = 32;          // JVM flags, GC, xmx, cgroup, os, cpu
+  map<string, string> server_settings = 33;  // view/simulation distance, spawn limits, key config
+  map<string, string> config_hashes = 34;    // filename -> sha256
+  string config_hash = 35;                   // combined sha256
+  repeated WorldSnapshot initial_world = 36;
+  repeated WorldSnapshot final_world = 37;
+  map<string, string> parameters = 38;       // extensible effective profiler parameters
+}
+
+message Frame {
+  string class_name = 1;
+  string method_name = 2;
+  string method_desc = 3;
+}
+
+message MemoryPoolUsage {
+  string name = 1;
+  uint64 used = 2;
+  uint64 committed = 3;
+  uint64 max = 4;
+}
+
+message GcEvent {
+  uint64 start_offset_ms = 1;
+  uint64 duration_ms = 2;
+  string collector = 3;
+  string action = 4;
+  string cause = 5;
+  uint64 heap_before = 6;
+  uint64 heap_after = 7;
+  repeated MemoryPoolUsage before = 8;
+  repeated MemoryPoolUsage after = 9;
+  bool concurrent = 10;
+}
+
+message Tick {
+  uint32 tick = 1;
+  uint64 start_offset_ms = 2;
+  double duration_ms = 3;
+  bool slow = 4;
+}
+
+message TickSummary {
+  uint32 count = 1;
+  double min_ms = 2;
+  double mean_ms = 3;
+  double p50_ms = 4;
+  double p95_ms = 5;
+  double p99_ms = 6;
+  double p99_9_ms = 7;
+  double max_ms = 8;
+  double slow_threshold_ms = 9;
+  uint32 slow_count = 10;
+  uint32 over_25ms = 11;
+  uint32 over_50ms = 12;
+  uint32 over_100ms = 13;
+  uint32 over_200ms = 14;
+  uint32 over_500ms = 15;
+  double total_ms = 16;
+}
+
+message TimelineEvent {
+  uint64 offset_ms = 1;
+  uint64 duration_ms = 2;
+  string type = 3;      // gc, slow_tick, spike, trigger, marker, world_save, chunk_unload_batch, ...
+  string label = 4;
+  map<string, string> data = 5;
+}
+
+message WorldCounts {
+  int32 players = 1;
+  int32 entities = 2;
+  int32 tile_entities = 3;
+  int32 chunks = 4;
+  int64 chunks_loaded = 5;
+  int64 chunks_unloaded = 6;
+  int64 entities_spawned = 7;
+  int64 entities_removed = 8;
+}
+
+message WorldSample {
+  uint64 offset_ms = 1;
+  map<string, WorldCounts> worlds = 2;
+}
+
+message WorldSnapshot {
+  string name = 1;
+  string environment = 2;
+  int32 players = 3;
+  int32 entities = 4;
+  int32 tile_entities = 5;
+  int32 chunks = 6;
+  map<string, int32> entity_types = 7;
+  repeated string player_names = 8;
+}
+
+message Marker {
+  uint64 offset_ms = 1;
+  string category = 2;
+  string label = 3;
+}
+
+// A flattened stack sample. frames are frame ids into DeepProfileData.frames,
+// in root -> leaf order (outermost first, leaf/hot frame last).
+message SampleEntry {
+  string thread = 1;
+  string thread_group = 2;
+  string state = 3;
+  repeated int32 frames = 4;
+  double value = 5; // unit is DeepMetadata.sample_value_unit
+  uint32 count = 6;
+}
+
+message SampleBucket {
+  uint64 offset_ms = 1;
+  repeated SampleEntry samples = 2;
+  bool truncated = 3;
+}
+
+message SlowTick {
+  uint32 tick = 1;
+  uint64 offset_ms = 2;
+  double duration_ms = 3;
+  repeated SampleEntry samples = 4;
+  bool truncated = 5;
+  uint64 total_samples = 6;
+}
+
+message SpikeCapture {
+  uint32 index = 1;
+  uint32 tick = 2;
+  uint64 offset_ms = 3;
+  double duration_ms = 4;
+  string trigger = 5;
+  repeated Tick pre_roll = 6;
+  repeated TimelineEvent context_events = 7;
+  map<string, WorldCounts> world_counts = 8;
+  uint32 players = 9;
+  SpikeBurst burst = 10;
+}
+
+message SpikeBurst {
+  uint64 start_offset_ms = 1;
+  uint64 duration_ms = 2;
+  uint32 interval_ms = 3;
+  uint32 sample_count = 4;
+  repeated SampleEntry samples = 5;
+  bool complete = 6;
+}
+
+message AllocBucket {
+  uint64 offset_ms = 1;
+  uint64 bytes = 2;
+  uint64 count = 3;
+  map<string, uint64> thread_bytes = 4;
+  map<string, uint64> group_bytes = 5;
+}
+
+message AllocClass {
+  string class_name = 1;
+  uint64 bytes = 2;
+  uint64 count = 3;
+}
+
+message ThreadStateStat {
+  string thread = 1;
+  string thread_group = 2;
+  string state = 3;
+  double value = 4; // unit is DeepMetadata.sample_value_unit
+  uint32 samples = 5;
+}
+
+message PluginStat {
+  string source = 1;
+  double self_ms = 2;   // attributed to the exact frame source (exclusive)
+  double owner_ms = 3;  // attributed to nearest non-JDK frame on the stack (partition)
+  repeated PluginWindow windows = 4;
+}
+
+message PluginWindow {
+  int32 window = 1; // minute index inside the profile (offset_ms / 60000)
+  double self_ms = 2;
+  double owner_ms = 3;
+}
+
+message ScheduledTaskStat {
+  string task_class = 1;
+  string source = 2;
+  double self_ms = 3;
+  uint32 samples = 4;
+}
+
+message LockClass {
+  string class_name = 1;
+  double duration_ms = 2;
+  uint64 count = 3;
+}
+
+message SafepointSummary {
+  uint32 count = 1;
+  double total_ms = 2;
+  double max_ms = 3;
+  uint32 over_10ms = 4;
+}
+
+message SafepointEvent {
+  uint64 offset_ms = 1;
+  double duration_ms = 2;
+  string operation = 3;
+}
+
+message CompilationSummary {
+  uint32 count = 1;
+  double total_ms = 2;
+  double max_ms = 3;
+  uint32 failed_count = 4;
+}
+
+message CompilationEvent {
+  uint64 offset_ms = 1;
+  double duration_ms = 2;
+  string method = 3;
+  uint64 code_size_bytes = 4;
+}
+
+message NativeSummary {
+  uint64 samples = 1;
+  double value = 2;
+  repeated NativeFrame top = 3;
+}
+
+message NativeFrame {
+  string frame = 1;
+  uint64 samples = 2;
+  double value = 3;
+}
+
+message ProfilerOverhead {
+  double hook_total_ms = 1;
+  double hook_max_ms = 2;
+  uint64 raw_samples = 3;
+  uint64 samples_recorded = 4;
+  uint64 samples_dropped = 5;
+  uint64 slow_tick_stacks_dropped = 6;
+  uint64 events_recorded = 7;
+  uint64 events_dropped = 8;
+  uint64 spike_bursts_started = 9;
+  uint64 spike_bursts_skipped = 10;
+  uint64 spike_burst_samples = 11;
+  double parse_duration_ms = 12;
+  double export_duration_ms = 13;
+  uint64 jvm_events_recorded = 14;
+  uint32 ring_buffer_capacity = 15;
+  double world_hook_total_ms = 16;
+  double gc_hook_total_ms = 17;
+}
+
+message AutoCaptureState {
+  bool auto_triggered = 1;
+  string trigger_reason = 2;
+  uint64 trigger_offset_ms = 3;
+  uint32 post_seconds = 4;
+  map<string, string> trigger_details = 5;
+}
+
+message TriggerRecord {
+  uint64 offset_ms = 1;
+  string reason = 2;
+  map<string, string> details = 3;
+}

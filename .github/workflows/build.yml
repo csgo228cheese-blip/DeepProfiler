@@ -1,0 +1,45 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Tests
+        run: ./gradlew :spark-common:test :spark-deep-cli:test --no-daemon --console=plain
+
+      - name: Build plugin and CLI jars
+        run: ./gradlew :spark-bukkit:shadowJar :spark-deep-cli:shadowJar --no-daemon --console=plain
+
+      - name: Upload plugin jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepProfiler-plugin
+          path: spark-bukkit/build/libs/DeepProfiler-1.10.192.jar
+          if-no-files-found: error
+
+      - name: Upload CLI jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepProfiler-cli
+          path: spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.192.jar
+          if-no-files-found: error
