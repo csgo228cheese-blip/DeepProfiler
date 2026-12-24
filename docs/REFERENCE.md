@@ -4,7 +4,7 @@ DeepProfiler is a fork of [spark](https://github.com/lucko/spark) (base commit
 `7296965`, version `1.10.191`, the exact version bundled in Paper 26.3-277) that adds a
 deeper data layer for resource attribution and incident analysis. It is built as an
 external Bukkit plugin `spark` and selected with the Paper flag
-`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.195` (base
+`-Dpaper.preferSparkPlugin=true`. The fork builds as version `1.10.196` (base
 `v1.10-191` plus the deep-profiler release).
 
 This document is the complete reference. [README](../README.md) has the quick start.
@@ -14,7 +14,7 @@ This document is the complete reference. [README](../README.md) has the quick st
 Paper bundles spark as `me.lucko.spark.paper.*` inside the server jar, so there is no
 optional plugin jar to replace. Paper's `SparksFly` bootstrap skips the bundled command
 only when `paper.preferSparkPlugin=true` is set; otherwise the built-in flavor owns
-`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.195.jar` and the
+`/spark`. The fork is therefore deployed as `plugins/DeepProfiler-1.10.196.jar` and the
 server must be started with:
 
 ```text
@@ -35,9 +35,9 @@ cd repos/spark
 
 Outputs:
 
-- `spark-bukkit/build/libs/DeepProfiler-1.10.195.jar` — plugin jar
-  (`plugins/DeepProfiler-1.10.195.jar`, keep no duplicate spark jar and empty `update/`)
-- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.195.jar` — analysis CLI
+- `spark-bukkit/build/libs/DeepProfiler-1.10.196.jar` — plugin jar
+  (`plugins/DeepProfiler-1.10.196.jar`, keep no duplicate spark jar and empty `update/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.196.jar` — analysis CLI
 
 ## Data format and compatibility
 
@@ -142,11 +142,11 @@ installed sink, it invokes the Bukkit plugin `spark` reflectively through
 ## `spark-deep-cli`
 
 ```text
-java -jar DeepProfiler-CLI-1.10.195.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.195.jar timeline <profile> [--from ms] [--to ms] [--json out]
-java -jar DeepProfiler-CLI-1.10.195.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.195.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
-java -jar DeepProfiler-CLI-1.10.195.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.196.jar summary  <profile> [--window s] [--top n] [--root substr] [--from ms] [--to ms] [--thread substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.196.jar timeline <profile> [--from ms] [--to ms] [--json out]
+java -jar DeepProfiler-CLI-1.10.196.jar diff     <a> <b> [--window s] [--top n] [--root substr] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.196.jar heap summary <dump.hprof> [--top n] [--profile <profile>] [--json out] [--markdown out]
+java -jar DeepProfiler-CLI-1.10.196.jar heap diff    <a.hprof> <b.hprof> [--top n] [--json out] [--markdown out]
 ```
 
 - **summary**: self/inclusive frames, sources/owner rollup, scheduler tasks, thread
@@ -210,22 +210,40 @@ java -jar DeepProfiler-CLI-1.10.195.jar heap diff    <a.hprof> <b.hprof> [--top 
     background profile (67 KB), proving recovery. `--event ctimer` fails the same way.
   - Invalid timeout (`<= 10 s`) no longer stops the background profiler because argument
     validation now runs before stopping it.
-  - On Windows/Java local live run after 1.10.195 changes: auto-capture on forced major GC
+  - On Windows/Java local live run after 1.10.196 changes: auto-capture on forced major GC
     produced an auto profile with rolling JFR events from before the trigger (JIT events
     at offsets 54/68/2838 ms before a trigger at 4226 ms; JVM summary 1299 safepoints +
     97 compilations), plus 1 GC event and `mode=auto`; a `--thread *` profile with a
     203 ms slow tick captured a 401-sample burst at interval 5 ms with every burst sample
     on the Server thread (while thread states included all threads). Under 1.10.194 the
-    trigger-window JFR had 993 events; 1.10.195 extends them into the 60 s pre-trigger
+    trigger-window JFR had 993 events; 1.10.196 extends them into the 60 s pre-trigger
     window.
+
+### VMware Ubuntu 24.04 real-Linux verification (kernel 6.8, OpenJDK 25.0.5.1)
+
+- Paper 26.3-277 with `-Dpaper.preferSparkPlugin=true`, `plugins/DeepProfiler-1.10.195.jar`
+  (tested before the 1.10.196 CPU-state fix), async-profiler 4.5 loaded; default
+  `kernel.perf_event_paranoid=4`.
+- `--event cpu --thread * --timeout 15` (1.10.196): succeeded; event `cpu`, 192 samples,
+  768 ms value, state `CPU`, `active=768 ms`, `active_cores=0.051` (C2 496 ms,
+  Server thread 136 ms, C1 84 ms); JFR 147 compilations. In 1.10.195 the same profile
+  (Server thread only, 18 samples) labeled samples `DEFAULT`; 1.10.196 forces CPU state
+  for cpu/ctimer events so active/active_cores work.
+- `--event ctimer --thread * --timeout 15`: succeeded; 28 samples across
+  `Server thread` (20 ms), `C2 CompilerThre` (68 ms), `C1 CompilerThre` (20 ms),
+  `spark-monitoring` (4 ms); JFR 81 compilations.
+- `--alloc --thread * --timeout 15`: succeeded; 11.0 MB / 21 samples / 5 classes,
+  per-thread bytes (Server thread, async sampler worker, spark monitoring threads, Log4j).
+- WSL1 remains unable to run `--event cpu|ctimer` (`perf_event_open` EINVAL /
+  `Failed to create CPU timer`), while async wall/alloc/lock work there.
 
 ## Known limitations
 
 - Local Windows server: async-profiler is unavailable, so only the built-in Java engine
-  runs (wall-clock execution). On Linux/WSL1 async wall, allocation and lock modes were
-  verified live; `--event cpu|ctimer` could not be exercised on WSL1 because the WSL1
-  kernel lacks `perf_event_open` and CPU timers (async-profiler: `Failed to create CPU
-  timer`). They should be smoke-tested once on a real Linux kernel (production host).
+  runs (wall-clock execution). On VMware Ubuntu (kernel 6.8) async `cpu`, `ctimer`,
+  `alloc` and (on WSL1) `wall`/`lock` were verified live. WSL1 cannot run
+  `--event cpu|ctimer` because it lacks `perf_event_open`/CPU timers; production
+  containers with blocked perf/CPU timers should use `--event wall` as fallback.
 - JFR safepoint/JIT capture: foreground profiles record from start; background profiles
   keep a rolling recording capped at 60 s / 32 MiB from background start and stop it at
   export, so pre-trigger events within that window are included and memory/disk stay

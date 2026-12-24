@@ -48,9 +48,9 @@ Full flag/command/CLI reference: **[docs/REFERENCE.md](docs/REFERENCE.md)**.
 
 ## Install
 
-1. Download `DeepProfiler-1.10.195.jar` (plugin) and `DeepProfiler-CLI-1.10.195.jar` (CLI)
+1. Download `DeepProfiler-1.10.196.jar` (plugin) and `DeepProfiler-CLI-1.10.196.jar` (CLI)
    from [Releases](https://github.com/csgo228cheese-blip/DeepProfiler/releases/latest).
-2. Put the plugin in `plugins/DeepProfiler-1.10.195.jar`. Remove any other jar that
+2. Put the plugin in `plugins/DeepProfiler-1.10.196.jar`. Remove any other jar that
    declares plugin name `spark` and make sure `plugins/update/` is empty.
 3. Start the server with the Paper flag:
 
@@ -61,8 +61,8 @@ Full flag/command/CLI reference: **[docs/REFERENCE.md](docs/REFERENCE.md)**.
 4. Verify `logs/latest.log` contains:
 
    ```text
-   [spark] Loading server plugin spark v1.10.195
-   [spark] Enabling spark v1.10.195
+   [spark] Loading server plugin spark v1.10.196
+   [spark] Enabling spark v1.10.196
    [spark] Using Paper ServerTickStartEvent for tick monitoring
    [spark] Starting background profiler...
    ```
@@ -81,11 +81,11 @@ Start a 30-second profile and inspect it:
 The profile is written to `plugins/spark/profile-<time>.sparkprofile`. Analyse it:
 
 ```bash
-java -jar DeepProfiler-CLI-1.10.195.jar summary plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.196.jar summary plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
   --window 15 --top 15 --json report.json --markdown report.md
-java -jar DeepProfiler-CLI-1.10.195.jar timeline plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.196.jar timeline plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
   --json timeline.json
-java -jar DeepProfiler-CLI-1.10.195.jar diff old.sparkprofile new.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.196.jar diff old.sparkprofile new.sparkprofile \
   --window 60 --top 20 --json diff.json --markdown diff.md
 ```
 
@@ -171,9 +171,9 @@ or background/auto-captured profile.
 ### Heap analysis
 
 ```bash
-java -Xmx5G -jar DeepProfiler-CLI-1.10.195.jar heap summary heapdump.hprof --top 20 \
+java -Xmx5G -jar DeepProfiler-CLI-1.10.196.jar heap summary heapdump.hprof --top 20 \
   --profile alloc.sparkprofile --json heap.json --markdown heap.md
-java -Xmx5G -jar DeepProfiler-CLI-1.10.195.jar heap diff old.hprof new.hprof \
+java -Xmx5G -jar DeepProfiler-CLI-1.10.196.jar heap diff old.hprof new.hprof \
   --top 20 --json heap-diff.json --markdown heap-diff.md
 ```
 
@@ -209,11 +209,12 @@ supported (pass an uncompressed dump).
 
 - **Windows / unsupported platforms:** only the built-in Java engine (wall-clock
   execution). `--alloc`, `--lock`, `--event cpu|ctimer` require async-profiler on Linux.
-- **Verified on Linux/WSL1:** async `wall`, `alloc` and `lock` were exercised live on
-  Ubuntu 24.04 WSL1 with Temurin JDK 25 and Paper 26.3-277; `perf_event_open`/CPU timers
-  are unavailable in WSL1, so `--event cpu|ctimer` fail there with a clear error (the
-  background profiler is restored). They should be smoke-tested once on a production Linux
-  kernel.
+- **Verified on Linux:** on a VMware Workstation Ubuntu 24.04 VM (kernel 6.8, OpenJDK 25,
+  Paper 26.3-277, default `perf_event_paranoid=4`) async-profiler 4.5 ran `--event cpu`,
+  `--event ctimer --thread *` and `--alloc --thread *` successfully. On WSL1, which lacks
+  `perf_event_open`/CPU timers, `--event cpu|ctimer` fail with a clear hint and the
+  background profiler is restored. Production containers that block CPU timers/perf
+  events should use `--event wall` as the fallback.
 - **Background/auto profiles:** foreground profiles record JFR from start; background
   profiles keep a rolling JFR capped at 60 s / 32 MiB from background start and stop it
   at export, so pre-trigger safepoint/JIT events are included within that window and the
@@ -244,8 +245,8 @@ supported (pass an uncompressed dump).
 
 Outputs:
 
-- `spark-bukkit/build/libs/DeepProfiler-1.10.195.jar` (plugin; put in `plugins/`)
-- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.195.jar` (CLI)
+- `spark-bukkit/build/libs/DeepProfiler-1.10.196.jar` (plugin; put in `plugins/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.196.jar` (CLI)
 
 `spark-common` compiles for Java 8, `spark-bukkit` for Java 25 (Paper 26.3), and
 `spark-deep-cli` for Java 17. Tested with JDK 25.0.5.1.
@@ -276,6 +277,11 @@ Outputs:
 - Live Paper 26.3-277 (Linux/WSL1, async-profiler 4.5): async `wall`, `alloc` (6.29 MB /
   5 classes in 15 s) and `lock --thread *` (contended `java.lang.Object` 19.54 s / 13
   events) with markers delivered from an external plugin through the reflective bridge.
+- Live Paper 26.3-277 on VMware Ubuntu 24.04 (kernel 6.8, real Linux): `--event cpu
+  --thread *` (192 samples / 768 ms active, state `CPU`, active_cores 0.051; JFR 147
+  compilations), `--event ctimer --thread *` (28 samples across Server/C1/C2/spark
+  threads) and `--alloc --thread *` (11.0 MB / 21 samples / 5 classes) all succeeded
+  with async-profiler 4.5.
 
 ## License
 

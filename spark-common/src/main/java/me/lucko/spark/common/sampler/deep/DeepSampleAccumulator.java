@@ -57,6 +57,7 @@ final class DeepSampleAccumulator {
     private final SamplerMode mode;
     private final boolean ignoreSleeping;
     private final ThreadGrouper threadGrouper;
+    private final boolean cpuEvent;
 
     private final Map<Long, BucketBuilder> sampleBuckets = new HashMap<>();
     private final ArrayDeque<PendingSlowSample> pendingSlowSamples = new ArrayDeque<>();
@@ -76,11 +77,12 @@ final class DeepSampleAccumulator {
     private long invalidSampleTimes;
 
     DeepSampleAccumulator(DeepProfileConfig config, SamplerMode mode, ThreadGrouper threadGrouper,
-                          boolean ignoreSleeping, long startNanos) {
+                          boolean ignoreSleeping, long startNanos, boolean cpuEvent) {
         this.config = config;
         this.mode = mode;
         this.threadGrouper = threadGrouper;
         this.ignoreSleeping = ignoreSleeping;
+        this.cpuEvent = cpuEvent;
         this.startNanos = startNanos;
         this.resolutionMs = config.deepResolutionMs();
     }
@@ -103,7 +105,9 @@ final class DeepSampleAccumulator {
 
         String thread = safe(segment.getThreadName());
         String group = this.threadGrouper.getGroup(segment.getNativeThreadId() & 0xffffffffL, thread);
-        String state = executionEvent ? normalizeState(segment.getThreadState()) : "UNKNOWN";
+        // cpu/ctimer profiles are on-CPU time by definition; async-profiler's
+        // jdk.ExecutionSample for those events carries DEFAULT/unknown state.
+        String state = executionEvent ? (this.cpuEvent ? "CPU" : normalizeState(segment.getThreadState())) : "UNKNOWN";
         long offsetMs = toOffsetMs(segment.getTime());
         int[] frameIds = this.frames.ids(stack);
 

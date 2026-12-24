@@ -93,8 +93,14 @@ public class ProfileSegment {
         if (sample instanceof JfrReader.ExecutionSample) {
             JfrReader.ExecutionSample executionSample = (JfrReader.ExecutionSample) sample;
 
-            Map<Integer, String> threadStateLookup = reader.enums.getOrDefault("jdk.types.ThreadState", ImmutableMap.of());
-            threadState = threadStateLookup.getOrDefault(executionSample.threadState, UNKNOWN_THREAD_STATE);
+            if (executionSample.threadState == JfrReader.ExecutionSample.CPU_TIME_SAMPLE) {
+                // cpu/ctimer profiles (jdk.CPUTimeSample) have no Java thread
+                // state; mark them as CPU so active/CPU-core attribution works.
+                threadState = "STATE_CPU";
+            } else {
+                Map<Integer, String> threadStateLookup = reader.enums.getOrDefault("jdk.types.ThreadState", ImmutableMap.of());
+                threadState = threadStateLookup.getOrDefault(executionSample.threadState, UNKNOWN_THREAD_STATE);
+            }
         }
 
         return new ProfileSegment(sample.tid, threadName, stack, value, threadState, sample.time);

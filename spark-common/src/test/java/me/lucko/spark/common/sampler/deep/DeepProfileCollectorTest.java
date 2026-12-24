@@ -185,6 +185,29 @@ public class DeepProfileCollectorTest {
     }
 
     @Test
+    public void testCpuEventSamplesAreActive(@TempDir Path dir) throws Exception {
+        try (TestSparkPlugin plugin = new TestSparkPlugin(dir)) {
+            DeepProfileConfig config = DeepProfileConfig.defaults()
+                    .spikeThresholdMs(500)
+                    .spikeBurstEnabled(false);
+            DeepProfileCollector collector = newCollector(plugin.platform(), config, SamplerMode.EXECUTION, "cpu");
+            collector.start();
+            long now = System.nanoTime();
+            collector.recordAsyncSample(
+                    segment(now, "Server thread", "DEFAULT", "com.example.Leaf", "run", "com.example.Root", "tick", 1000),
+                    1000, null, true);
+            collector.stop(false);
+
+            SparkDeepProtos.DeepProfileData deep = export(collector);
+            assertEquals("cpu", deep.getMetadata().getEvent());
+            assertEquals(1, deep.getThreadStatesCount());
+            SparkDeepProtos.ThreadStateStat state = deep.getThreadStates(0);
+            assertEquals("CPU", state.getState());
+            assertEquals(1000.0d, state.getValue(), 0.001d);
+        }
+    }
+
+    @Test
     public void testAllocationCapture(@TempDir Path dir) throws Exception {
         try (TestSparkPlugin plugin = new TestSparkPlugin(dir)) {
             SparkPlatform platform = plugin.platform();

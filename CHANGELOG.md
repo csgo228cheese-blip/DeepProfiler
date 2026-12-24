@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.10.196 — 2026-12-24
+
+### Fixed
+
+- CPU/ctimer profile samples are now attributed as `CPU` thread state instead of
+  `DEFAULT` (both `jdk.CPUTimeSample` and async-profiler's `jdk.ExecutionSample` with
+  `DEFAULT` state for `--event cpu`/`ctimer`), so `active`/`active_cores` are populated
+  in `summary` for those events.
+
+### Verified on real Linux (VMware Workstation, Ubuntu 24.04, kernel 6.8, JDK 25)
+
+- `--event cpu` (async-profiler 4.5) ran successfully on the Ubuntu VM with default
+  `kernel.perf_event_paranoid=4`: 15 s profile; final 1.10.196 run `--event cpu --thread *`
+  produced 192 samples / 768 ms active (state `CPU`, `active_cores=0.051`; C2 496 ms,
+  Server thread 136 ms, C1 84 ms); `--event ctimer --thread *` also succeeded (28 samples
+  across Server, C1/C2 compiler and spark threads); `--alloc --thread *` produced
+  11.0 MB / 21 samples over 5 classes with per-thread bytes.
+
 ## 1.10.195 — 2026-12-24
 
 ### Changed

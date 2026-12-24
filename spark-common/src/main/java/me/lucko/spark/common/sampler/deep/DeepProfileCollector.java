@@ -210,7 +210,8 @@ public final class DeepProfileCollector {
         this.bridge = platform.getPlugin().createDeepPlatformBridge();
         this.startNanos = System.nanoTime();
         this.startWallTimeMs = System.currentTimeMillis();
-        this.samples = new DeepSampleAccumulator(config, mode, threadGrouper, ignoreSleeping, this.startNanos);
+        boolean cpuEvent = "cpu".equalsIgnoreCase(eventId) || "ctimer".equalsIgnoreCase(eventId);
+        this.samples = new DeepSampleAccumulator(config, mode, threadGrouper, ignoreSleeping, this.startNanos, cpuEvent);
     }
 
     // ---------------------------------------------------------------------
