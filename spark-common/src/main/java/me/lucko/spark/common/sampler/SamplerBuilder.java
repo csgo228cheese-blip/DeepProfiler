@@ -213,8 +213,17 @@ public class SamplerBuilder {
                     : new JavaSampler(platform, settings);
         }
 
-        sampler.start();
-        return sampler;
+        try {
+            sampler.start();
+            return sampler;
+        } catch (RuntimeException | Error failure) {
+            try {
+                sampler.stop(true);
+            } catch (Throwable cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
     }
 
 }

@@ -84,6 +84,8 @@ final class BukkitDeepPlatformBridge implements DeepPlatformBridge, Listener {
     private final Plugin plugin;
     private volatile WorldEventListener listener;
     private boolean registered;
+    private Map<String, String> settingsVersion;
+    private Map<String, String> fileSettings;
 
     BukkitDeepPlatformBridge(Plugin plugin) {
         this.plugin = plugin;
@@ -261,12 +263,24 @@ final class BukkitDeepPlatformBridge implements DeepPlatformBridge, Listener {
             }
         }
 
+        return out;
+    }
+
+    @Override
+    public synchronized Map<String, String> collectFileSettings(Map<String, String> hashes) {
+        if (hashes.equals(this.settingsVersion)) {
+            return this.fileSettings;
+        }
+        Map<String, String> out = new LinkedHashMap<>();
         Path root = serverRoot();
         readServerProperties(root, out);
         readYamlSettings(root.resolve("bukkit.yml"), "bukkit.", out, null);
         readYamlSettings(root.resolve("config/paper-global.yml"), "paper.global.", out, PAPER_KEYS);
         readYamlSettings(root.resolve("config/paper-world-defaults.yml"), "paper.world_defaults.", out, PAPER_KEYS);
-        return out;
+        // Do not reuse a parse across an edit that occurred during preparation.
+        this.settingsVersion = hashes.equals(collectConfigHashes()) ? hashes : null;
+        this.fileSettings = Collections.unmodifiableMap(out);
+        return this.fileSettings;
     }
 
     private static final String[] PAPER_KEYS = {
@@ -384,7 +398,11 @@ final class BukkitDeepPlatformBridge implements DeepPlatformBridge, Listener {
 
     @Override
     public String collectCombinedConfigHash() {
-        Map<String, String> hashes = collectConfigHashes();
+        return collectCombinedConfigHash(collectConfigHashes());
+    }
+
+    @Override
+    public String collectCombinedConfigHash(Map<String, String> hashes) {
         if (hashes.isEmpty()) {
             return "";
         }

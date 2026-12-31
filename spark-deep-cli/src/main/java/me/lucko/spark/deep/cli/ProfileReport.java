@@ -275,6 +275,10 @@ final class ProfileReport {
         SparkDeepProtos.ProfilerOverhead oh = this.deep.getOverhead();
         JsonObject ohj = new JsonObject();
         ohj.addProperty("hook_total_ms", round3(oh.getHookTotalMs()));
+        ohj.addProperty("hook_wait_max_ms", round3(oh.getHookWaitMaxMs()));
+        ohj.addProperty("slow_ticks_dropped", oh.getSlowTicksDropped());
+        ohj.addProperty("slow_queue_overflows", oh.getSlowQueueOverflows());
+        ohj.addProperty("slow_queue_max_ms", round3(oh.getSlowQueueMaxMs()));
         ohj.addProperty("hook_max_ms", round3(oh.getHookMaxMs()));
         ohj.addProperty("world_hook_total_ms", round3(oh.getWorldHookTotalMs()));
         ohj.addProperty("gc_hook_total_ms", round3(oh.getGcHookTotalMs()));

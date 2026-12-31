@@ -95,13 +95,16 @@ public class BackgroundSamplerManager {
 
     public boolean restartBackgroundSampler() {
         if (this.enabled) {
-            startSampler();
-            return true;
+            return startSampler();
         }
         return false;
     }
 
-    private void startSampler() {
+    private boolean startSampler() {
+        return this.platform.getSamplerContainer().startIfIdle(this::createSampler);
+    }
+
+    private Sampler createSampler() {
         boolean forceJavaEngine = this.configuration.getString(OPTION_ENGINE, "async").equals("java");
 
         Supplier<ThreadGrouper> threadGrouper = ThreadGrouper.parseConfigSetting(this.configuration.getString(OPTION_THREAD_GROUPER, "by-pool"));
@@ -112,7 +115,7 @@ public class BackgroundSamplerManager {
 
         int interval = this.configuration.getInteger(OPTION_INTERVAL, 10);
 
-        Sampler sampler = new SamplerBuilder()
+        return new SamplerBuilder()
               .background(true)
               .threadDumper(threadDumper)
               .threadGrouper(threadGrouper)
@@ -120,8 +123,6 @@ public class BackgroundSamplerManager {
               .forceJavaSampler(forceJavaEngine)
               .deepConfig(buildDeepConfig("background"))
               .start(this.platform);
-
-        this.platform.getSamplerContainer().setActiveSampler(sampler);
     }
 
     /**

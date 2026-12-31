@@ -291,4 +291,23 @@ public class DeepProfileCollectorTest {
         assertEquals("-Ddb.password=***", DeepMetadataHelper.redact("-Ddb.password=secret"));
         assertEquals("-Xmx4G", DeepMetadataHelper.redact("-Xmx4G"));
     }
+
+    @Test
+    void slowTickProducerDoesNotWaitForParser() throws Exception {
+        DeepSampleAccumulator samples = new DeepSampleAccumulator(
+                DeepProfileConfig.defaults().maxSlowTicks(4096), SamplerMode.EXECUTION,
+                ThreadGrouper.BY_POOL.get(), false, System.nanoTime(), false);
+        synchronized (samples) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                for (int i = 0; i <= DeepSampleAccumulator.QUEUE_CAPACITY; i++) {
+                    samples.registerSlowTick(i, i, i + 1, i, 60);
+                }
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertEquals(1, samples.queueOverflows());
+        assertEquals(DeepSampleAccumulator.QUEUE_CAPACITY, samples.exportSlowTicks().size());
+        samples.registerSlowTick(9999, 9999, 10000, 9999, 60);
+        assertEquals(DeepSampleAccumulator.QUEUE_CAPACITY + 1, samples.exportSlowTicks().size());
+        assertEquals(1, samples.slowTicksDropped());
+    }
 }

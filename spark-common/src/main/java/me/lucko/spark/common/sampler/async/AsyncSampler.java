@@ -62,10 +62,11 @@ public class AsyncSampler extends AbstractSampler {
     private final Object[] currentJobMutex = new Object[0];
 
     /** Current profiler job */
-    private AsyncProfilerJob currentJob;
+    private volatile AsyncProfilerJob currentJob;
 
     /** The executor used for scheduling and management */
-    private ScheduledExecutorService scheduler;
+    private final ScheduledExecutorService scheduler;
+    private ScheduledFuture<?> timeoutTask;
 
     /** The task to send statistics to the viewer socket */
     private ScheduledFuture<?> socketStatisticsTask;
@@ -93,7 +94,7 @@ public class AsyncSampler extends AbstractSampler {
      * Starts the profiler.
      */
     @Override
-    public void start() {
+    public synchronized void start() {
         checkAlreadyRunning();
         super.start();
 
@@ -107,8 +108,8 @@ public class AsyncSampler extends AbstractSampler {
         AsyncProfilerJob job = this.profilerAccess.startNewProfilerJob();
         job.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime, this.deepCollector);
         job.start();
-        this.windowStatisticsCollector.recordWindowStartTime(window);
         this.currentJob = job;
+        this.windowStatisticsCollector.recordWindowStartTime(window);
 
         // rotate the sampler job to put data into a new window
         boolean shouldNotRotate = this.sampleCollector instanceof SampleCollector.Allocation && ((SampleCollector.Allocation) this.sampleCollector).isLiveOnly();
@@ -133,6 +134,7 @@ public class AsyncSampler extends AbstractSampler {
                     return;
                 }
 
+                this.currentJob = null;
                 try {
                     // stop the previous job
                     previousJob.stop();
@@ -145,8 +147,8 @@ public class AsyncSampler extends AbstractSampler {
                 AsyncProfilerJob newJob = this.profilerAccess.startNewProfilerJob();
                 newJob.init(this.platform, this.sampleCollector, this.threadDumper, window, this.background, this.forceNanoTime, this.deepCollector);
                 newJob.start();
-                this.windowStatisticsCollector.recordWindowStartTime(window);
                 this.currentJob = newJob;
+                this.windowStatisticsCollector.recordWindowStartTime(window);
 
                 // collect statistics for the previous window
                 try {
@@ -174,6 +176,9 @@ public class AsyncSampler extends AbstractSampler {
             }
         } catch (Throwable e) {
             this.platform.getPlugin().log(Level.WARNING, "Exception occurred while rotating profiler job", e);
+            if (this.currentJob == null) {
+                completeFromWorker(e);
+            }
         }
     }
 
@@ -183,18 +188,8 @@ public class AsyncSampler extends AbstractSampler {
         }
 
         long delay = this.autoEndTime - TimeUtil.monotonicCurrentTimeMillis();
-        if (delay <= 0) {
-            return;
-        }
-
-        this.scheduler.schedule(() -> {
-            try {
-                stop(false);
-                this.future.complete(this);
-            } catch (Exception e) {
-                this.future.completeExceptionally(e);
-            }
-        }, delay, TimeUnit.MILLISECONDS);
+        this.timeoutTask = this.scheduler.schedule(() -> completeFromWorker(null),
+                Math.max(0L, delay), TimeUnit.MILLISECONDS);
     }
 
     private void checkAlreadyRunning() {
@@ -224,29 +219,38 @@ public class AsyncSampler extends AbstractSampler {
      * Stops the profiler.
      */
     @Override
-    public void stop(boolean cancelled) {
-        super.stop(cancelled);
-
-        synchronized (this.currentJobMutex) {
-            this.currentJob.stop();
-            if (!cancelled) {
-                this.windowStatisticsCollector.measureNow(this.currentJob.getWindow());
-                this.currentJob.aggregate(this.dataAggregator);
-            } else {
-                this.currentJob.deleteOutputFile();
-            }
-            this.currentJob = null;
+    protected void stopSampler(boolean cancelled) {
+        if (this.timeoutTask != null) {
+            this.timeoutTask.cancel(false);
         }
-
         if (this.socketStatisticsTask != null) {
             this.socketStatisticsTask.cancel(false);
         }
 
-        if (this.scheduler != null) {
+        try {
+            synchronized (this.currentJobMutex) {
+                AsyncProfilerJob job = this.currentJob;
+                this.currentJob = null;
+                try {
+                    if (job != null) {
+                        job.stop();
+                    }
+                } finally {
+                    super.stopSampler(cancelled);
+                }
+                if (job != null) {
+                    if (cancelled) {
+                        job.deleteOutputFile();
+                    } else {
+                        this.windowStatisticsCollector.measureNow(job.getWindow());
+                        job.aggregate(this.dataAggregator);
+                    }
+                }
+            }
+        } finally {
             this.scheduler.shutdown();
-            this.scheduler = null;
+            this.dataAggregator.close();
         }
-        this.dataAggregator.close();
     }
 
     @Override

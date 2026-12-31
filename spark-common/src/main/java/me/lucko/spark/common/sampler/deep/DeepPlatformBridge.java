@@ -83,6 +83,15 @@ public interface DeepPlatformBridge {
     /** Effective key server settings (view/simulation distance, spawn limits, ...). */
     Map<String, String> collectServerSettings();
 
+    /** File-only settings. Only called during preparation, never from a tick. */
+    default Map<String, String> collectFileSettings(Map<String, String> hashes) {
+        return Collections.emptyMap();
+    }
+
+    default String collectCombinedConfigHash(Map<String, String> hashes) {
+        return collectCombinedConfigHash();
+    }
+
     /** Per-file SHA-256 hashes of the server configuration files. */
     Map<String, String> collectConfigHashes();
 

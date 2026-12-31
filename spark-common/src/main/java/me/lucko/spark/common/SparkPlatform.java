@@ -182,6 +182,7 @@ public class SparkPlatform {
     }
 
     public void disable() {
+        this.samplerContainer.close();
         this.deepAutoCaptureManager.close();
         this.commandManager.close();
 
@@ -198,8 +199,6 @@ public class SparkPlatform {
             this.pingStatistics.close();
         }
         this.worldMetricsCollector.close();
-
-        this.samplerContainer.close();
 
         SparkApi.unregister();
 

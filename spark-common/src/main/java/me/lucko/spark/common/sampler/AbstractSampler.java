@@ -198,8 +198,48 @@ public abstract class AbstractSampler implements Sampler {
         }
     }
 
+    private boolean stopped;
+    private Throwable stopFailure;
+
     @Override
-    public void stop(boolean cancelled) {
+    public final synchronized void stop(boolean cancelled) {
+        if (this.stopped) {
+            if (this.stopFailure != null) {
+                throw new IllegalStateException("Sampler shutdown failed", this.stopFailure);
+            }
+            return;
+        }
+        this.stopped = true;
+        try {
+            stopSampler(cancelled);
+        } catch (RuntimeException | Error failure) {
+            this.stopFailure = failure;
+            throw failure;
+        }
+    }
+
+    /** Only the timeout/error path signals automatic completion. */
+    protected final synchronized void completeFromWorker(Throwable failure) {
+        if (this.stopped) {
+            return;
+        }
+        try {
+            stop(false);
+        } catch (Throwable t) {
+            if (failure == null) {
+                failure = t;
+            } else {
+                failure.addSuppressed(t);
+            }
+        }
+        if (failure == null) {
+            this.future.complete(this);
+        } else {
+            this.future.completeExceptionally(failure);
+        }
+    }
+
+    protected void stopSampler(boolean cancelled) {
         if (this.deepCollector != null) {
             this.deepCollector.stop(cancelled);
         }

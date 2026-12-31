@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.10.197 — 2026-12-31
+
+- Disarm the native sampler timeout on manual stop. Coordinate manual stop,
+  timeout, cancellation and auto-capture by sampler identity. Restart a displaced
+  background session after export, including export failure, unless a later
+  session or server shutdown supersedes it.
+- Prepare config hashes, cached YAML settings and JFR before installing tick
+  callbacks. Detach callbacks before reading the recording. Keep live Bukkit
+  world and server queries on the server thread.
+- Move slow-tick attribution to sample consumers through a bounded queue.
+  Measure tick callback monitor wait, queue delay and dropped intervals.
+  Drain Java workers before final export. Save colliding file names separately.
+- Compute rolling statistics on consistent private snapshots without holding
+  a reader lock during sorting. Use a single build version for both jars.
+
 ## 1.10.196 — 2026-12-24
 
 ### Fixed

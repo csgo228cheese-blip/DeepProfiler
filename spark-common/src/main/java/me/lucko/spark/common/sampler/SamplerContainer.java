@@ -20,57 +20,92 @@
 
 package me.lucko.spark.common.sampler;
 
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
- * Container for the active sampler.
+ * Serializes ownership of the process-wide profiler. Tick callbacks only read
+ * the volatile reference and never acquire the lifecycle lock.
  */
 public class SamplerContainer implements AutoCloseable {
+    private volatile Sampler active;
+    private boolean closed;
+    private boolean resumeBackground;
+    private long generation;
 
-    private final AtomicReference<Sampler> activeSampler = new AtomicReference<>();
-
-    /**
-     * Gets the active sampler, or null if a sampler is not active.
-     *
-     * @return the active sampler
-     */
     public Sampler getActiveSampler() {
-        return this.activeSampler.get();
+        return this.active;
     }
 
-    /**
-     * Sets the active sampler, throwing an exception if another sampler is already active.
-     *
-     * @param sampler the sampler
-     */
-    public void setActiveSampler(Sampler sampler) {
-        if (!this.activeSampler.compareAndSet(null, sampler)) {
-            throw new IllegalStateException("Attempted to set active sampler when another was already active!");
+    public synchronized boolean startIfIdle(Supplier<Sampler> start) {
+        if (this.closed || this.active != null) {
+            return false;
+        }
+        this.generation++;
+        this.active = start.get();
+        this.resumeBackground = this.active.isRunningInBackground();
+        return true;
+    }
+
+    public synchronized Sampler startForeground(Sampler expected, Supplier<Sampler> start, Runnable restore) {
+        if (this.closed || this.active != expected || (expected != null && !expected.isRunningInBackground())) {
+            throw new IllegalStateException("Active profiler changed while starting");
+        }
+        this.generation++;
+        this.active = null;
+        this.resumeBackground = expected != null;
+        try {
+            if (expected != null) {
+                expected.stop(true);
+            }
+            this.active = start.get();
+            return this.active;
+        } catch (RuntimeException | Error failure) {
+            if (this.resumeBackground) {
+                restore.run();
+            }
+            throw failure;
         }
     }
 
     /**
-     * Unsets the active sampler, if the provided sampler is active.
-     *
-     * @param sampler the sampler
+     * Only the owner of this exact sampler can export. A later start, even one
+     * already cancelled by the time export returns, invalidates the restart.
      */
-    public void unsetActiveSampler(Sampler sampler) {
-        this.activeSampler.compareAndSet(sampler, null);
-    }
-
-    /**
-     * Stops the active sampler, if there is one.
-     */
-    public void stopActiveSampler(boolean cancelled) {
-        Sampler sampler = this.activeSampler.getAndSet(null);
-        if (sampler != null) {
-            sampler.stop(cancelled);
+    public boolean finish(Sampler expected, boolean cancel, Runnable export, Runnable restore) {
+        long ticket = -1;
+        boolean resume = false;
+        try {
+            synchronized (this) {
+                if (this.closed || expected == null || this.active != expected) {
+                    return false;
+                }
+                ticket = ++this.generation;
+                resume = this.resumeBackground && !cancel;
+                this.active = null;
+                expected.stop(cancel);
+            }
+            if (!cancel) {
+                export.run();
+            }
+            return true;
+        } finally {
+            if (resume) {
+                synchronized (this) {
+                    if (!this.closed && this.active == null && ticket == this.generation) {
+                        restore.run();
+                    }
+                }
+            }
         }
     }
 
     @Override
-    public void close() {
-        stopActiveSampler(true);
+    public synchronized void close() {
+        this.closed = true;
+        Sampler sampler = this.active;
+        this.active = null;
+        if (sampler != null) {
+            sampler.stop(true);
+        }
     }
-
 }

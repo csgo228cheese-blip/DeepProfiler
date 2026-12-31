@@ -39,13 +39,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Accumulates the deep sample data for one sampler: fine-grained sample buckets,
  * slow-tick sample trees, allocation rate/class statistics, lock statistics,
  * thread state totals and native leaf statistics.
  *
- * <p>All public methods are synchronized; the async-profiler JFR parser runs on a
+ * <p>Only the tick producer bypasses the accumulator monitor; the async-profiler JFR parser runs on a
  * background worker, while the Java sampler inserts from its worker pool.</p>
  */
 final class DeepSampleAccumulator {
@@ -68,6 +69,15 @@ final class DeepSampleAccumulator {
     private final Map<String, AllocClassStat> allocClasses = new HashMap<>();
     private final Map<String, LockClassStat> lockClasses = new HashMap<>();
     private final Map<String, NativeStat> nativeStats = new HashMap<>();
+
+    // One producer serialized by the collector. Consumers are serialized by
+    // this accumulator. Hold >1 minute of ticks at 20 TPS between JFR parses.
+    static final int QUEUE_CAPACITY = 2048;
+    private final AtomicReferenceArray<SlowTickInterval> pendingTicks = new AtomicReferenceArray<>(QUEUE_CAPACITY);
+    private int producer;
+    private int consumer;
+    private volatile long queueOverflows;
+    private long maxQueueNanos;
 
     private long rawSamples;
     private long recordedSamples;
@@ -92,6 +102,7 @@ final class DeepSampleAccumulator {
     // ---------------------------------------------------------------------
 
     synchronized void recordAsyncSample(ProfileSegment segment, long value, String allocatedClassName, boolean executionEvent) {
+        drainPendingTicks();
         this.rawSamples++;
 
         if (executionEvent && this.ignoreSleeping && isSleeping(segment)) {
@@ -135,6 +146,7 @@ final class DeepSampleAccumulator {
     }
 
     synchronized void recordJavaDump(ThreadInfo[] threadDumps, long sampleTimeNanos, long valueUs) {
+        drainPendingTicks();
         if (threadDumps == null) {
             return;
         }
@@ -224,7 +236,29 @@ final class DeepSampleAccumulator {
         }
     }
 
-    synchronized void registerSlowTick(int tick, long startNanos, long endNanos, long offsetMs, double durationMs) {
+    void registerSlowTick(int tick, long startNanos, long endNanos, long offsetMs, double durationMs) {
+        int slot = this.producer;
+        if (this.pendingTicks.get(slot) != null) {
+            this.queueOverflows++;
+            return;
+        }
+        this.pendingTicks.set(slot, new SlowTickInterval(tick, startNanos, endNanos, offsetMs, durationMs));
+        this.producer = (slot + 1) % QUEUE_CAPACITY;
+    }
+
+    private void drainPendingTicks() {
+        SlowTickInterval interval;
+        while ((interval = this.pendingTicks.get(this.consumer)) != null) {
+            this.pendingTicks.set(this.consumer, null);
+            this.consumer = (this.consumer + 1) % QUEUE_CAPACITY;
+            this.maxQueueNanos = Math.max(this.maxQueueNanos, System.nanoTime() - interval.endNanos);
+            attributeInterval(interval);
+        }
+    }
+
+    private void attributeInterval(SlowTickInterval interval) {
+        int tick = interval.tick;
+        long startNanos = interval.startNanos;
         if (this.slowTicks.size() >= this.config.maxSlowTicks()) {
             this.slowTicksDropped++;
             return;
@@ -232,7 +266,6 @@ final class DeepSampleAccumulator {
         if (this.slowTicks.containsKey(tick)) {
             return;
         }
-        SlowTickInterval interval = new SlowTickInterval(tick, startNanos, endNanos, offsetMs, durationMs);
         // ticks are chronological, but protect against out-of-order callbacks
         if (this.slowIntervals.isEmpty() || this.slowIntervals.get(this.slowIntervals.size() - 1).startNanos <= startNanos) {
             this.slowIntervals.add(interval);
@@ -243,11 +276,12 @@ final class DeepSampleAccumulator {
             }
             this.slowIntervals.add(i, interval);
         }
-        this.slowTicks.put(tick, new SlowTickBuilder(tick, offsetMs, durationMs));
+        this.slowTicks.put(tick, new SlowTickBuilder(tick, interval.offsetMs, interval.durationMs));
         attributePendingSlowSamples(interval);
     }
 
     synchronized void pruneBefore(long cutoffOffsetMs) {
+        drainPendingTicks();
         this.sampleBuckets.keySet().removeIf(offset -> offset < cutoffOffsetMs);
         if (!this.allocBuckets.isEmpty()) {
             this.allocBuckets.headMap(cutoffOffsetMs, false).clear();
@@ -470,6 +504,7 @@ final class DeepSampleAccumulator {
     }
 
     synchronized List<SparkDeepProtos.SlowTick> exportSlowTicks() {
+        drainPendingTicks();
         List<SparkDeepProtos.SlowTick> result = new ArrayList<>(this.slowTicks.size());
         for (SlowTickBuilder tick : this.slowTicks.values()) {
             SparkDeepProtos.SlowTick.Builder builder = SparkDeepProtos.SlowTick.newBuilder()
@@ -609,7 +644,15 @@ final class DeepSampleAccumulator {
     }
 
     synchronized long slowTicksDropped() {
-        return this.slowTicksDropped;
+        return this.slowTicksDropped + this.queueOverflows;
+    }
+
+    long queueOverflows() {
+        return this.queueOverflows;
+    }
+
+    synchronized double queueMaxMs() {
+        return this.maxQueueNanos / 1_000_000d;
     }
 
     synchronized long invalidSampleTimes() {

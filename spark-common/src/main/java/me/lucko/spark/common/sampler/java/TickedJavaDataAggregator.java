@@ -117,7 +117,14 @@ public class TickedJavaDataAggregator extends JavaDataAggregator {
             return;
         }
 
-        executor.execute(currentData);
+        try {
+            executor.execute(currentData);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            if (!this.workerPool.isShutdown()) {
+                throw e;
+            }
+            currentData.run();
+        }
         this.tickCounter.increment();
     }
 

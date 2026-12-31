@@ -78,7 +78,7 @@ public class JavaSampler extends AbstractSampler implements Runnable {
     }
 
     @Override
-    public void start() {
+    public synchronized void start() {
         super.start();
 
         TickHook tickHook = this.platform.getTickHook();
@@ -96,21 +96,21 @@ public class JavaSampler extends AbstractSampler implements Runnable {
     }
 
     @Override
-    public void stop(boolean cancelled) {
-        super.stop(cancelled);
-
-        this.task.cancel(false);
-
+    protected void stopSampler(boolean cancelled) {
+        if (this.task != null) {
+            this.task.cancel(false);
+        }
         if (this.socketStatisticsTask != null) {
             this.socketStatisticsTask.cancel(false);
         }
-
-        if (!cancelled) {
-            // collect statistics for the final window
-            this.windowStatisticsCollector.measureNow(this.lastWindow.get());
+        try {
+            super.stopSampler(cancelled);
+            if (!cancelled) {
+                this.windowStatisticsCollector.measureNow(this.lastWindow.get());
+            }
+        } finally {
+            this.workerPool.shutdown();
         }
-
-        this.workerPool.shutdown();
     }
 
     @Override
@@ -121,8 +121,7 @@ public class JavaSampler extends AbstractSampler implements Runnable {
             long time = TimeUtil.monotonicCurrentTimeMillis();
 
             if (this.autoEndTime != -1 && this.autoEndTime <= time) {
-                stop(false);
-                this.future.complete(this);
+                completeFromWorker(null);
                 return;
             }
 
@@ -131,8 +130,7 @@ public class JavaSampler extends AbstractSampler implements Runnable {
             ThreadInfo[] threadDumps = this.threadDumper.dumpThreads(this.threadBean);
             this.workerPool.execute(new InsertDataTask(threadDumps, window, sampleTimeNanos));
         } catch (Throwable t) {
-            stop(false);
-            this.future.completeExceptionally(t);
+            completeFromWorker(t);
         }
     }
 
@@ -190,13 +188,26 @@ public class JavaSampler extends AbstractSampler implements Runnable {
                     }
                 }
 
-                JavaSampler.this.workerPool.execute(JavaSampler.this::processWindowRotate);
+                if (!JavaSampler.this.workerPool.isShutdown()) {
+                    JavaSampler.this.processWindowRotate();
+                }
             }
         }
     }
 
     @Override
     public SamplerData toProto(SparkPlatform platform, ExportProps exportProps) {
+        // Timeout runs on a pool worker. Drain only here, on the exporting thread.
+        if (this.workerPool.isShutdown()) {
+            try {
+                if (!this.workerPool.awaitTermination(30, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out draining Java sampler before export");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted draining Java sampler", e);
+            }
+        }
         SamplerData.Builder proto = SamplerData.newBuilder();
         if (exportProps.channelInfo() != null) {
             proto.setChannelInfo(exportProps.channelInfo());

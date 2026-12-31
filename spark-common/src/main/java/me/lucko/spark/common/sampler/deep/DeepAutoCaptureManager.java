@@ -78,7 +78,7 @@ public final class DeepAutoCaptureManager implements AutoCloseable {
     private final SparkPlatform platform;
     private final Configuration configuration;
 
-    private boolean enabled;
+    private volatile boolean enabled;
     private int msptThresholdMs;
     private double minTps;
     private int gcThresholdMs;
@@ -198,12 +198,7 @@ public final class DeepAutoCaptureManager implements AutoCloseable {
         if (active != null && active.isRunningInBackground()) {
             this.platform.getPlugin().executeAsync(() -> {
                 try {
-                    Sampler current = this.platform.getSamplerContainer().getActiveSampler();
-                    if (current == active && active.isRunningInBackground()) {
-                        this.platform.getSamplerContainer().unsetActiveSampler(active);
-                        active.stop(false);
-                    }
-                    ensureMonitorSampler();
+                    this.platform.getSamplerContainer().finish(active, false, () -> {}, this::ensureMonitorSampler);
                 } catch (Throwable t) {
                     this.platform.getPlugin().log(Level.WARNING, "Failed to restart background profiler for auto-capture config", t);
                 }
@@ -335,7 +330,7 @@ public final class DeepAutoCaptureManager implements AutoCloseable {
         });
     }
 
-    private void ensureMonitorSampler() {
+    public void ensureMonitorSampler() {
         if (!this.enabled) {
             return;
         }
@@ -349,14 +344,13 @@ public final class DeepAutoCaptureManager implements AutoCloseable {
                 .buildDeepConfig("background")
                 .sourceTag(this.tag)
                 .spikePreRollTicks(this.preSeconds * 20);
-        Sampler sampler = new SamplerBuilder()
+        this.platform.getSamplerContainer().startIfIdle(() -> new SamplerBuilder()
                 .background(true)
                 .threadDumper(this.platform.getPlugin().getDefaultThreadDumper())
                 .threadGrouper(ThreadGrouper.BY_POOL)
                 .samplingInterval(10)
                 .deepConfig(deep)
-                .start(this.platform);
-        this.platform.getSamplerContainer().setActiveSampler(sampler);
+                .start(this.platform));
     }
 
     private synchronized void onTick(double durationMs) {
@@ -470,47 +464,46 @@ public final class DeepAutoCaptureManager implements AutoCloseable {
 
     private void exportCapture(Sampler sampler, String reason, Map<String, String> details) {
         try {
-            if (sampler == null || this.platform.getSamplerContainer().getActiveSampler() != sampler) {
-                return;
-            }
-            this.platform.getSamplerContainer().unsetActiveSampler(sampler);
-            sampler.stop(false);
-
-            Sampler.ExportProps props = new Sampler.ExportProps()
-                    .creator(new CommandSender.Data("AutoCapture", null))
-                    .comment("auto-capture: " + reason + " " + details)
-                    .mergeStrategy(MergeStrategy.SAME_METHOD)
-                    .classSourceLookup(() -> ClassSourceLookup.create(this.platform));
-            SparkSamplerProtos.SamplerData data = sampler.toProto(this.platform, props);
-
-            Path dir = this.platform.getPlugin().getPluginDirectory().resolve("auto");
-            Files.createDirectories(dir);
-            String safeReason = reason.replaceAll("[^a-zA-Z0-9_.-]", "_");
-            String fileName = "auto-" + java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-                    .format(java.time.LocalDateTime.now()) + "-" + safeReason + ".sparkprofile";
-            Path target = dir.resolve(fileName);
-            Path tmp = dir.resolve(fileName + ".tmp");
-            Files.write(tmp, data.toByteArray());
-            try {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException atomicFailed) {
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-            rotate(dir);
-            this.platform.getPlugin().log(Level.INFO,
-                    "Auto-capture saved " + target + " (reason: " + reason + ", " + data.getSerializedSize() + " bytes)");
+            this.platform.getSamplerContainer().finish(sampler, false, () -> {
+                try {
+                    saveCapture(sampler, reason, details);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }, this::ensureMonitorSampler);
         } catch (Throwable t) {
-            this.platform.getPlugin().log(Level.WARNING, "Auto-capture export failed", t);
+            this.platform.getPlugin().log(Level.WARNING, "Auto-capture export or restart failed", t);
         } finally {
             synchronized (this) {
                 this.exporting = false;
             }
-            try {
-                ensureMonitorSampler();
-            } catch (Throwable t) {
-                this.platform.getPlugin().log(Level.WARNING, "Failed to restart profiler after auto-capture", t);
-            }
         }
+    }
+
+    private void saveCapture(Sampler sampler, String reason, Map<String, String> details) throws IOException {
+        Sampler.ExportProps props = new Sampler.ExportProps()
+                .creator(new CommandSender.Data("AutoCapture", null))
+                .comment("auto-capture: " + reason + " " + details)
+                .mergeStrategy(MergeStrategy.SAME_METHOD)
+                .classSourceLookup(() -> ClassSourceLookup.create(this.platform));
+        SparkSamplerProtos.SamplerData data = sampler.toProto(this.platform, props);
+
+        Path dir = this.platform.getPlugin().getPluginDirectory().resolve("auto");
+        Files.createDirectories(dir);
+        String safeReason = reason.replaceAll("[^a-zA-Z0-9_.-]", "_");
+        String fileName = "auto-" + java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+                .format(java.time.LocalDateTime.now()) + "-" + safeReason + ".sparkprofile";
+        Path target = dir.resolve(fileName);
+        Path tmp = dir.resolve(fileName + ".tmp");
+        Files.write(tmp, data.toByteArray());
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException atomicFailed) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+        rotate(dir);
+        this.platform.getPlugin().log(Level.INFO,
+                "Auto-capture saved " + target + " (reason: " + reason + ", " + data.getSerializedSize() + " bytes)");
     }
 
     private void rotate(Path dir) {

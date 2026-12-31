@@ -134,7 +134,8 @@ public final class DeepProfileCollector {
     private List<DeepWorldSnapshot> initialWorld = Collections.emptyList();
     private List<DeepWorldSnapshot> latestWorldSnapshots = Collections.emptyList();
     private Map<String, String> cachedServerSettings;
-    private Map<String, String> cachedConfigHashes;
+    private Map<String, String> fileSettings = Collections.emptyMap();
+    private Map<String, String> cachedConfigHashes = Collections.emptyMap();
     private String cachedConfigHash;
 
     private int currentTick = -1;
@@ -162,6 +163,7 @@ public final class DeepProfileCollector {
 
     // overhead counters
     private final AtomicLong hookTotalNanos = new AtomicLong();
+    private final AtomicLong hookWaitMaxNanos = new AtomicLong();
     private final AtomicLong hookMaxNanos = new AtomicLong();
     private final AtomicLong worldHookTotalNanos = new AtomicLong();
     private final AtomicLong gcHookTotalNanos = new AtomicLong();
@@ -224,36 +226,20 @@ public final class DeepProfileCollector {
         }
         this.started = true;
 
-        if (this.config.markerSink()) {
-            SparkProfiler.MarkerSink sink = SINK.get();
-            if (sink == null) {
-                sink = (category, label) -> {
-                    DeepProfileCollector active = ACTIVE.get();
-                    if (active != null) {
-                        active.recordMarker(category, label);
-                    }
-                };
-                if (SINK.compareAndSet(null, sink)) {
-                    SparkProfiler.install(sink);
-                } else {
-                    sink = SINK.get();
-                }
-            }
-            SparkProfiler.install(sink);
-            ACTIVE.set(this);
-        }
-
         if (!this.config.enabled()) {
             return;
         }
 
-        TickHook tickHook = this.platform.getTickHook();
-        if (tickHook != null) {
-            tickHook.addCallback(this.tickHookCallback);
+        try {
+            this.cachedConfigHashes = Collections.unmodifiableMap(new LinkedHashMap<>(this.bridge.collectConfigHashes()));
+            this.cachedConfigHash = this.bridge.collectCombinedConfigHash(this.cachedConfigHashes);
+            this.fileSettings = this.bridge.collectFileSettings(this.cachedConfigHashes);
+        } catch (Throwable t) {
+            this.platform.getPlugin().log(Level.WARNING, "Failed to prepare deep config metadata", t);
         }
-        TickReporter tickReporter = this.platform.getTickReporter();
-        if (tickReporter != null) {
-            tickReporter.addCallback(this.tickReporterCallback);
+
+        if (!this.background || this.config.jvmEvents()) {
+            startJvmRecorderLocked();
         }
 
         this.heapPoolNames = new HashSet<>();
@@ -279,11 +265,32 @@ public final class DeepProfileCollector {
             }
         }
 
-        if (!this.background || this.config.jvmEvents()) {
-            // Foreground profiles record for the whole run; background samplers
-            // keep a bounded rolling JFR (maxAge/maxSize in JfrJvmEventRecorder)
-            // so auto-captures contain safepoint/JIT events from before the trigger.
-            startJvmRecorderLocked();
+        if (this.config.markerSink()) {
+            SparkProfiler.MarkerSink sink = SINK.get();
+            if (sink == null) {
+                sink = (category, label) -> {
+                    DeepProfileCollector active = ACTIVE.get();
+                    if (active != null) {
+                        active.recordMarker(category, label);
+                    }
+                };
+                if (SINK.compareAndSet(null, sink)) {
+                    SparkProfiler.install(sink);
+                } else {
+                    sink = SINK.get();
+                }
+            }
+            SparkProfiler.install(sink);
+            ACTIVE.set(this);
+        }
+
+        TickHook tickHook = this.platform.getTickHook();
+        if (tickHook != null) {
+            tickHook.addCallback(this.tickHookCallback);
+        }
+        TickReporter tickReporter = this.platform.getTickReporter();
+        if (tickReporter != null) {
+            tickReporter.addCallback(this.tickReporterCallback);
         }
     }
 
@@ -302,10 +309,35 @@ public final class DeepProfileCollector {
         }
     }
 
-    public synchronized void stop(boolean cancelled) {
-        if (this.stopped) {
-            return;
+    public void stop(boolean cancelled) {
+        DeepPlatformBridge.JvmEventRecorder recorder;
+        synchronized (this) {
+            if (this.stopped) {
+                return;
+            }
+            detach(cancelled);
+            recorder = this.jvmRecorder;
+            this.jvmRecorder = null;
         }
+        // In-flight tick and world callbacks must not wait for a JFR dump.
+        if (recorder != null) {
+            try {
+                if (cancelled) {
+                    recorder.cancel();
+                } else {
+                    DeepJvmEvents events = recorder.stopAndCollect();
+                    synchronized (this) {
+                        this.jvmEvents = events;
+                        this.jvmEventsRecorded.set(events.safepoints().size() + events.compilations().size());
+                    }
+                }
+            } catch (Throwable t) {
+                this.platform.getPlugin().log(Level.WARNING, "Failed to collect JVM events", t);
+            }
+        }
+    }
+
+    private void detach(boolean cancelled) {
         this.stopped = true;
         this.cancelled = cancelled;
         this.stopWallTimeMs = System.currentTimeMillis();
@@ -344,21 +376,6 @@ public final class DeepProfileCollector {
         if (this.burstExecutor != null) {
             this.burstExecutor.shutdownNow();
             this.burstExecutor = null;
-        }
-
-        if (this.jvmRecorder != null) {
-            try {
-                if (cancelled) {
-                    this.jvmRecorder.cancel();
-                } else {
-                    this.jvmEvents = this.jvmRecorder.stopAndCollect();
-                    this.jvmEventsRecorded.set(this.jvmEvents.safepoints().size() + this.jvmEvents.compilations().size());
-                }
-            } catch (Throwable t) {
-                this.platform.getPlugin().log(Level.WARNING, "Failed to collect JVM events", t);
-                this.jvmEvents = DeepJvmEvents.EMPTY;
-            }
-            this.jvmRecorder = null;
         }
     }
 
@@ -437,8 +454,8 @@ public final class DeepProfileCollector {
                     it.remove();
                 }
             }
-            this.samples.pruneBefore(cutoffOffsetMs);
         }
+        this.samples.pruneBefore(cutoffOffsetMs);
     }
 
     public synchronized void recordMarker(String category, String label) {
@@ -477,11 +494,6 @@ public final class DeepProfileCollector {
         this.autoReason = safeReason;
         this.autoOffsetMs = offset;
         this.autoPostSeconds = Math.max(0, postSeconds);
-        if (this.background && this.config.jvmEvents()) {
-            // Normally already running as a rolling recording from collector
-            // start; start it here only if it could not be created earlier.
-            startJvmRecorderLocked();
-        }
         this.autoDetails.clear();
         if (details != null) {
             this.autoDetails.putAll(details);
@@ -526,15 +538,22 @@ public final class DeepProfileCollector {
         }
     };
 
-    synchronized void onTickStart(int tick) {
+    void onTickStart(int tick) {
+        long before = System.nanoTime();
+        synchronized (this) {
+            this.hookWaitMaxNanos.accumulateAndGet(System.nanoTime() - before, Math::max);
+            onTickStartLocked(tick, before);
+        }
+    }
+
+    private void onTickStartLocked(int tick, long t0) {
         if (!this.config.enabled() || this.stopped) {
             return;
         }
-        long t0 = System.nanoTime();
         this.currentTick = tick;
         this.tickStartNanos = t0;
 
-        if (this.initialWorld.isEmpty() && this.bridge != null) {
+        if (this.config.worldTracking() && this.initialWorld.isEmpty() && this.bridge != null) {
             try {
                 this.initialWorld = this.bridge.snapshotWorlds(true);
                 this.latestWorldSnapshots = this.initialWorld;
@@ -553,23 +572,22 @@ public final class DeepProfileCollector {
                 this.platform.getPlugin().log(Level.WARNING, "Failed to collect deep server settings", t);
                 this.cachedServerSettings = Collections.emptyMap();
             }
-            try {
-                this.cachedConfigHashes = this.bridge.collectConfigHashes();
-                this.cachedConfigHash = this.bridge.collectCombinedConfigHash();
-            } catch (Throwable t) {
-                this.platform.getPlugin().log(Level.WARNING, "Failed to collect deep config hashes", t);
-                this.cachedConfigHashes = Collections.emptyMap();
-                this.cachedConfigHash = "";
-            }
         }
         addHookOverhead(System.nanoTime() - t0);
     }
 
-    synchronized void onTickEnd(double durationMs) {
+    void onTickEnd(double durationMs) {
+        long before = System.nanoTime();
+        synchronized (this) {
+            this.hookWaitMaxNanos.accumulateAndGet(System.nanoTime() - before, Math::max);
+            onTickEndLocked(durationMs, before);
+        }
+    }
+
+    private void onTickEndLocked(double durationMs, long t0) {
         if (!this.config.enabled() || this.stopped) {
             return;
         }
-        long t0 = System.nanoTime();
         long endNanos = t0;
         long durationNanos = (long) (Math.max(0.0d, durationMs) * 1_000_000d);
         long tickStart = endNanos - durationNanos;
@@ -1111,33 +1129,13 @@ public final class DeepProfileCollector {
         }
 
         metadata.putAllRuntime(DeepMetadataHelper.collectRuntime());
+        metadata.putAllServerSettings(this.fileSettings);
         if (this.cachedServerSettings != null) {
             metadata.putAllServerSettings(this.cachedServerSettings);
-        } else {
-            try {
-                metadata.putAllServerSettings(this.bridge.collectServerSettings());
-            } catch (Throwable t) {
-                this.platform.getPlugin().log(Level.WARNING, "Failed to collect deep server settings", t);
-            }
         }
-        if (this.cachedConfigHashes != null) {
-            metadata.putAllConfigHashes(this.cachedConfigHashes);
-            if (this.cachedConfigHash != null) {
-                metadata.setConfigHash(this.cachedConfigHash);
-            }
-        } else {
-            try {
-                Map<String, String> hashes = this.bridge.collectConfigHashes();
-                if (hashes != null) {
-                    metadata.putAllConfigHashes(hashes);
-                }
-                String combined = this.bridge.collectCombinedConfigHash();
-                if (combined != null) {
-                    metadata.setConfigHash(combined);
-                }
-            } catch (Throwable t) {
-                this.platform.getPlugin().log(Level.WARNING, "Failed to collect deep config hashes", t);
-            }
+        metadata.putAllConfigHashes(this.cachedConfigHashes);
+        if (this.cachedConfigHash != null) {
+            metadata.setConfigHash(this.cachedConfigHash);
         }
         for (DeepWorldSnapshot snapshot : this.initialWorld) {
             metadata.addInitialWorld(toProto(snapshot));
@@ -1273,6 +1271,10 @@ public final class DeepProfileCollector {
         SparkDeepProtos.ProfilerOverhead.Builder overhead = SparkDeepProtos.ProfilerOverhead.newBuilder()
                 .setHookTotalMs(this.hookTotalNanos.get() / 1_000_000d)
                 .setHookMaxMs(this.hookMaxNanos.get() / 1_000_000d)
+                .setHookWaitMaxMs(this.hookWaitMaxNanos.get() / 1_000_000d)
+                .setSlowTicksDropped(this.samples.slowTicksDropped())
+                .setSlowQueueOverflows(this.samples.queueOverflows())
+                .setSlowQueueMaxMs(this.samples.queueMaxMs())
                 .setRawSamples(this.samples.rawSamples())
                 .setSamplesRecorded(this.samples.recordedSamples())
                 .setSamplesDropped(this.samples.droppedSamples())

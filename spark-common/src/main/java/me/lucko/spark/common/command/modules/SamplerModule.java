@@ -51,14 +51,15 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -269,14 +270,8 @@ public class SamplerModule implements CommandModule {
             }
         }
 
-        boolean stoppedBackground = false;
         if (previousSampler != null) {
-            // stop the background profiler only after all argument validation,
-            // so a rejected command does not leave the server without a profiler
             resp.replyPrefixed(text("Stopping the background profiler before starting... please wait"));
-            previousSampler.stop(true);
-            platform.getSamplerContainer().unsetActiveSampler(previousSampler);
-            stoppedBackground = true;
         }
 
         resp.broadcastPrefixed(text("Starting a new profiler, please wait..."));
@@ -300,20 +295,17 @@ public class SamplerModule implements CommandModule {
 
         Sampler sampler;
         try {
-            sampler = builder.start(platform);
+            sampler = platform.getSamplerContainer().startForeground(previousSampler,
+                    () -> builder.start(platform), () -> restartBackground(platform));
         } catch (UnsupportedOperationException e) {
-            restartBackgroundAfterFailedStart(platform, stoppedBackground);
             resp.replyPrefixed(text(e.getMessage(), RED));
             return;
         } catch (RuntimeException e) {
-            restartBackgroundAfterFailedStart(platform, stoppedBackground);
             String message = friendlyProfilerError(e);
             platform.getPlugin().log(Level.SEVERE, "Failed to start profiler: " + message, e);
             resp.replyPrefixed(text("Failed to start profiler: " + message, RED));
             return;
         }
-
-        platform.getSamplerContainer().setActiveSampler(sampler);
 
         resp.broadcastPrefixed(text()
                 .append(text((mode == SamplerMode.ALLOCATION ? "Allocation Profiler" : mode == SamplerMode.LOCK ? "Lock Profiler" : "Profiler") + " is now running!", GOLD))
@@ -332,28 +324,28 @@ public class SamplerModule implements CommandModule {
             resp.broadcastPrefixed(text("The results will be automatically returned after the profiler has been running for " + FormatUtil.formatSeconds(timeoutSeconds) + "."));
         }
 
-        CompletableFuture<Sampler> future = sampler.getFuture();
-
-        // send message if profiling fails
-        future.whenCompleteAsync((s, throwable) -> {
-            if (throwable != null) {
-                resp.broadcastPrefixed(text("Profiler operation failed unexpectedly. Error: " + throwable, RED));
-                platform.getPlugin().log(Level.SEVERE, "Profiler operation failed unexpectedly", throwable);
+        Sampler.ExportProps exportProps = timeoutSeconds == -1 ? null : getExportProps(platform, resp, arguments);
+        boolean saveToFile = arguments.boolFlag("save-to-file");
+        sampler.getFuture().whenCompleteAsync((result, failure) -> {
+            try {
+                platform.getSamplerContainer().finish(sampler, false, () -> {
+                    if (failure == null && exportProps != null) {
+                        resp.broadcastPrefixed(text("The active profiler has completed! Exporting results..."));
+                        handleUpload(platform, resp, sampler, exportProps, saveToFile);
+                    }
+                }, () -> restartBackground(platform));
+                if (failure != null) {
+                    reportFailure(platform, resp, failure);
+                }
+            } catch (Throwable t) {
+                reportFailure(platform, resp, t);
             }
         });
+    }
 
-        // set activeSampler to null when complete.
-        sampler.getFuture().whenCompleteAsync((s, throwable) -> platform.getSamplerContainer().unsetActiveSampler(s));
-
-        // await the result
-        if (timeoutSeconds != -1) {
-            Sampler.ExportProps exportProps = getExportProps(platform, resp, arguments);
-            boolean saveToFile = arguments.boolFlag("save-to-file");
-            future.thenAcceptAsync(s -> {
-                resp.broadcastPrefixed(text("The active profiler has completed! Uploading results..."));
-                handleUpload(platform, resp, s, exportProps, saveToFile);
-            });
-        }
+    private static void reportFailure(SparkPlatform platform, CommandResponseHandler resp, Throwable failure) {
+        resp.broadcastPrefixed(text("Profiler operation failed unexpectedly. Error: " + failure, RED));
+        platform.getPlugin().log(Level.SEVERE, "Profiler operation failed unexpectedly", failure);
     }
 
     private static String friendlyProfilerError(Throwable error) {
@@ -379,20 +371,15 @@ public class SamplerModule implements CommandModule {
         return message;
     }
 
-    private static void restartBackgroundAfterFailedStart(SparkPlatform platform, boolean stoppedBackground) {
-        if (!stoppedBackground) {
-            return;
-        }
+    private static void restartBackground(SparkPlatform platform) {
         try {
-            if (platform.getSamplerContainer().getActiveSampler() == null) {
-                if (platform.getBackgroundSamplerManager().restartBackgroundSampler()) {
-                    platform.getPlugin().log(Level.INFO, "Restarted the background profiler after a failed profiler start.");
-                } else {
-                    platform.getPlugin().log(Level.INFO, "Background profiler is disabled; nothing to restart after a failed profiler start.");
-                }
+            if (platform.getBackgroundSamplerManager().restartBackgroundSampler()) {
+                platform.getPlugin().log(Level.INFO, "Restarted the background profiler.");
+            } else {
+                platform.getDeepAutoCaptureManager().ensureMonitorSampler();
             }
         } catch (Throwable t) {
-            platform.getPlugin().log(Level.WARNING, "Failed to restart the background profiler after a failed start", t);
+            platform.getPlugin().log(Level.WARNING, "Failed to restart the background profiler", t);
         }
     }
 
@@ -482,7 +469,10 @@ public class SamplerModule implements CommandModule {
         if (sampler == null) {
             resp.replyPrefixed(text("There isn't an active profiler running."));
         } else {
-            platform.getSamplerContainer().stopActiveSampler(true);
+            if (!platform.getSamplerContainer().finish(sampler, true, () -> {}, () -> {})) {
+                resp.replyPrefixed(text("The profiler has already finished."));
+                return;
+            }
             resp.broadcastPrefixed(text("Profiler has been cancelled.", GOLD));
         }
     }
@@ -493,26 +483,13 @@ public class SamplerModule implements CommandModule {
         if (sampler == null) {
             resp.replyPrefixed(text("There isn't an active profiler running."));
         } else {
-            platform.getSamplerContainer().unsetActiveSampler(sampler);
-            sampler.stop(false);
-
-            boolean saveToFile = arguments.boolFlag("save-to-file");
-            if (saveToFile) {
-                resp.broadcastPrefixed(text("Stopping the profiler & saving results, please wait..."));
-            } else {
-                resp.broadcastPrefixed(text("Stopping the profiler & uploading results, please wait..."));
-            }
-
-            Sampler.ExportProps exportProps = getExportProps(platform, resp, arguments);
-            handleUpload(platform, resp, sampler, exportProps, saveToFile);
-
-            // if the previous sampler was running in the background, create a new one
-            if (platform.getBackgroundSamplerManager().restartBackgroundSampler()) {
-                resp.broadcastPrefixed(text()
-                        .append(text("Restarted the background profiler. "))
-                        .append(text("(If you don't want this to happen, run: /" + platform.getPlugin().getCommandName() + " profiler cancel)", DARK_GRAY))
-                        .build()
-                );
+            boolean saved = platform.getSamplerContainer().finish(sampler, false, () -> {
+                boolean saveToFile = arguments.boolFlag("save-to-file");
+                resp.broadcastPrefixed(text(saveToFile ? "Saving results, please wait..." : "Uploading results, please wait..."));
+                handleUpload(platform, resp, sampler, getExportProps(platform, resp, arguments), saveToFile);
+            }, () -> restartBackground(platform));
+            if (!saved) {
+                resp.replyPrefixed(text("The profiler has already finished."));
             }
         }
     }
@@ -545,9 +522,8 @@ public class SamplerModule implements CommandModule {
         }
 
         if (saveToFile) {
-            Path file = platform.resolveSaveFile("profile", "sparkprofile");
             try {
-                Files.write(file, output.toByteArray());
+                Path file = saveProfile(platform.resolveSaveFile("profile", "sparkprofile"), output.toByteArray());
 
                 resp.broadcastPrefixed(text("Profiler stopped & save complete!", GOLD));
                 resp.broadcastPrefixed(text("Data has been written to: " + file));
@@ -557,6 +533,19 @@ public class SamplerModule implements CommandModule {
             } catch (IOException e) {
                 resp.broadcastPrefixed(text("An error occurred whilst saving the data.", RED));
                 platform.getPlugin().log(Level.WARNING, "Error whilst saving profiler results", e);
+            }
+        }
+    }
+
+    // File names have second precision. Two short sessions can finish in the same second.
+    static Path saveProfile(Path target, byte[] bytes) throws IOException {
+        Path candidate = target;
+        for (int suffix = 1; ; suffix++) {
+            try {
+                return Files.write(candidate, bytes, StandardOpenOption.CREATE_NEW);
+            } catch (FileAlreadyExistsException e) {
+                String name = target.getFileName().toString();
+                candidate = target.resolveSibling(name.substring(0, name.lastIndexOf('.')) + "-" + suffix + ".sparkprofile");
             }
         }
     }

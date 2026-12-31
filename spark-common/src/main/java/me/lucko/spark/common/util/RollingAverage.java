@@ -24,72 +24,72 @@ import me.lucko.spark.api.statistic.misc.DoubleAverageInfo;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.ArrayDeque;
 import java.util.Arrays;
-import java.util.Queue;
+import java.util.concurrent.locks.StampedLock;
 
 public class RollingAverage implements DoubleAverageInfo {
 
-    private final Queue<BigDecimal> samples;
-    private final int windowSize;
-    private BigDecimal total = BigDecimal.ZERO;
+    private final StampedLock writers = new StampedLock();
+    private final BigDecimal[] samples;
+    private int next;
+    private volatile Summary summary = new Summary(BigDecimal.ZERO, 0);
 
     public RollingAverage(int windowSize) {
-        this.windowSize = windowSize;
-        this.samples = new ArrayDeque<>(this.windowSize + 1);
+        this.samples = new BigDecimal[windowSize];
     }
 
     public int getSamples() {
-        synchronized (this) {
-            return this.samples.size();
-        }
+        return this.summary.count;
     }
 
     public void add(BigDecimal num) {
-        synchronized (this) {
-            this.total = this.total.add(num);
-            this.samples.add(num);
-            if (this.samples.size() > this.windowSize) {
-                this.total = this.total.subtract(this.samples.remove());
+        if (this.samples.length == 0) {
+            return;
+        }
+        long stamp = this.writers.writeLock();
+        try {
+            BigDecimal total = this.summary.total.add(num);
+            BigDecimal removed = this.samples[this.next];
+            if (removed != null) {
+                total = total.subtract(removed);
+            }
+            this.samples[this.next] = num;
+            this.next = (this.next + 1) % this.samples.length;
+            this.summary = new Summary(total, Math.min(this.summary.count + 1, this.samples.length));
+        } finally {
+            this.writers.unlockWrite(stamp);
+        }
+    }
+
+    // Readers never acquire a lock. Copy first, validate, then sort privately.
+    private Snapshot snapshot() {
+        for (;;) {
+            long stamp = this.writers.tryOptimisticRead();
+            if (stamp == 0L) {
+                Thread.yield();
+                continue;
+            }
+            Summary current = this.summary;
+            BigDecimal[] copy = Arrays.copyOf(this.samples, current.count);
+            if (this.writers.validate(stamp)) {
+                return new Snapshot(current, copy);
             }
         }
     }
 
     @Override
     public double mean() {
-        synchronized (this) {
-            if (this.samples.isEmpty()) {
-                return 0;
-            }
-            BigDecimal divisor = BigDecimal.valueOf(this.samples.size());
-            return this.total.divide(divisor, 30, RoundingMode.HALF_UP).doubleValue();
-        }
+        return this.summary.mean();
     }
 
     @Override
     public double max() {
-        synchronized (this) {
-            BigDecimal max = null;
-            for (BigDecimal sample : this.samples) {
-                if (max == null || sample.compareTo(max) > 0) {
-                    max = sample;
-                }
-            }
-            return max == null ? 0 : max.doubleValue();
-        }
+        return snapshot().extreme(true);
     }
 
     @Override
     public double min() {
-        synchronized (this) {
-            BigDecimal min = null;
-            for (BigDecimal sample : this.samples) {
-                if (min == null || sample.compareTo(min) < 0) {
-                    min = sample;
-                }
-            }
-            return min == null ? 0 : min.doubleValue();
-        }
+        return snapshot().extreme(false);
     }
 
     @Override
@@ -97,24 +97,55 @@ public class RollingAverage implements DoubleAverageInfo {
         if (percentile < 0 || percentile > 1) {
             throw new IllegalArgumentException("Invalid percentile " + percentile);
         }
-
-        BigDecimal[] sortedSamples;
-        synchronized (this) {
-            if (this.samples.isEmpty()) {
-                return 0;
-            }
-            sortedSamples = this.samples.toArray(new BigDecimal[0]);
-        }
-        Arrays.sort(sortedSamples);
-
-        int rank = (int) Math.ceil(percentile * (sortedSamples.length - 1));
-        return sortedSamples[rank].doubleValue();
+        Snapshot snapshot = snapshot();
+        Arrays.sort(snapshot.values);
+        return snapshot.sortedPercentile(percentile);
     }
 
     public ImmutableDoubleAverageInfo toImmutable() {
-        synchronized (this) {
-            return new ImmutableDoubleAverageInfo(this);
+        Snapshot snapshot = snapshot();
+        Arrays.sort(snapshot.values);
+        return new ImmutableDoubleAverageInfo(snapshot.summary.mean(),
+                snapshot.sortedPercentile(1), snapshot.sortedPercentile(0),
+                snapshot.sortedPercentile(0.5), snapshot.sortedPercentile(0.95));
+    }
+
+    private static final class Summary {
+        final BigDecimal total;
+        final int count;
+
+        Summary(BigDecimal total, int count) {
+            this.total = total;
+            this.count = count;
+        }
+
+        double mean() {
+            return this.count == 0 ? 0 : this.total.divide(BigDecimal.valueOf(this.count), 30, RoundingMode.HALF_UP).doubleValue();
         }
     }
 
+    private static final class Snapshot {
+        final Summary summary;
+        final BigDecimal[] values;
+
+        Snapshot(Summary summary, BigDecimal[] values) {
+            this.summary = summary;
+            this.values = values;
+        }
+
+        double extreme(boolean max) {
+            BigDecimal result = null;
+            for (BigDecimal value : this.values) {
+                if (result == null || (max ? value.compareTo(result) > 0 : value.compareTo(result) < 0)) {
+                    result = value;
+                }
+            }
+            return result == null ? 0 : result.doubleValue();
+        }
+
+        double sortedPercentile(double percentile) {
+            int rank = (int) Math.ceil(percentile * (this.values.length - 1));
+            return this.values.length == 0 ? 0 : this.values[rank].doubleValue();
+        }
+    }
 }

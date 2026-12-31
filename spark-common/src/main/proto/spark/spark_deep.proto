@@ -326,6 +326,10 @@ message ProfilerOverhead {
   uint32 ring_buffer_capacity = 15;
   double world_hook_total_ms = 16;
   double gc_hook_total_ms = 17;
+  double hook_wait_max_ms = 18;
+  uint64 slow_ticks_dropped = 19;
+  uint64 slow_queue_overflows = 20;
+  double slow_queue_max_ms = 21;
 }
 
 message AutoCaptureState {

@@ -94,4 +94,28 @@ public class RollingAverageTest {
         assertEquals(2, immutable.mean());
     }
 
+
+    @Test
+    void compareSnapshotsAcrossWindowWraps() {
+        RollingAverage rolling = new RollingAverage(37);
+        java.util.List<BigDecimal> reference = new java.util.ArrayList<>();
+        java.util.Random random = new java.util.Random(91);
+        for (int i = 0; i < 1000; i++) {
+            BigDecimal n = BigDecimal.valueOf(random.nextInt(1000) - 500, i % 5);
+            rolling.add(n);
+            reference.add(n);
+            if (reference.size() > 37) {
+                reference.remove(0);
+            }
+            BigDecimal[] sorted = reference.stream().sorted().toArray(BigDecimal[]::new);
+            int last = sorted.length - 1;
+            ImmutableDoubleAverageInfo snapshot = rolling.toImmutable();
+            assertEquals(reference.stream().reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .divide(BigDecimal.valueOf(sorted.length), 30, java.math.RoundingMode.HALF_UP).doubleValue(), snapshot.mean());
+            assertEquals(sorted[0].doubleValue(), snapshot.min());
+            assertEquals(sorted[last].doubleValue(), snapshot.max());
+            assertEquals(sorted[(int) Math.ceil(last * 0.5)].doubleValue(), snapshot.median());
+            assertEquals(sorted[(int) Math.ceil(last * 0.95)].doubleValue(), snapshot.percentile95th());
+        }
+    }
 }
