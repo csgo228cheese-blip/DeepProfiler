@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.10.198 — 2026-12-31
+
+- Share one detailed world snapshot when the count and detail intervals coincide.
+  Derive the online count from the same player list used to capture names.
+- Export callback pair counts, the number taking at least 1 ms and a P99 upper
+  bound including collector lock wait. The fixed histogram rounds up to a
+  microsecond and uses the observed maximum for ranks above 10 ms.
+- Report count, total and maximum time for world snapshots, including startup.
+  Older captures remain readable. CLI JSON omits unavailable timing fields.
+
 ## 1.10.197 — 2026-12-31
 
 - Disarm the native sampler timeout on manual stop. Coordinate manual stop,

@@ -207,7 +207,7 @@ final class BukkitDeepPlatformBridge implements DeepPlatformBridge, Listener {
                 result.add(new DeepWorldSnapshot(
                         world.getName(),
                         world.getEnvironment().name(),
-                        world.getPlayers().size(),
+                        playerNames.size(),
                         world.getEntityCount(),
                         world.getTileEntityCount(),
                         world.getChunkCount(),

@@ -280,6 +280,14 @@ final class ProfileReport {
         ohj.addProperty("slow_queue_overflows", oh.getSlowQueueOverflows());
         ohj.addProperty("slow_queue_max_ms", round3(oh.getSlowQueueMaxMs()));
         ohj.addProperty("hook_max_ms", round3(oh.getHookMaxMs()));
+        if (oh.getTickHookCount() > 0) {
+            ohj.addProperty("tick_hook_count", oh.getTickHookCount());
+            ohj.addProperty("tick_hook_ge_1ms", oh.getTickHookGe1Ms());
+            ohj.addProperty("tick_hook_p99_upper_ms", oh.getTickHookP99UpperMs());
+            ohj.addProperty("world_snapshot_count", oh.getWorldSnapshotCount());
+            ohj.addProperty("world_snapshot_max_ms", round3(oh.getWorldSnapshotMaxMs()));
+            ohj.addProperty("world_snapshot_total_ms", round3(oh.getWorldSnapshotTotalMs()));
+        }
         ohj.addProperty("world_hook_total_ms", round3(oh.getWorldHookTotalMs()));
         ohj.addProperty("gc_hook_total_ms", round3(oh.getGcHookTotalMs()));
         ohj.addProperty("raw_samples", oh.getRawSamples());

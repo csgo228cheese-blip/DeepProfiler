@@ -144,6 +144,8 @@ public class DeepProfileCollectorTest {
             assertTrue(deep.getTimelineList().stream().anyMatch(e -> e.getType().equals("marker")));
             assertEquals(1, deep.getMarkersCount());
             assertEquals("unit-marker", deep.getMarkers(0).getLabel());
+            assertEquals(deep.getTicksCount(), deep.getOverhead().getTickHookCount());
+            assertTrue(deep.getOverhead().getTickHookP99UpperMs() > 0.0d);
             assertEquals(1, deep.getOverhead().getRawSamples());
             assertEquals(1, deep.getOverhead().getSamplesRecorded());
         }

@@ -8,7 +8,7 @@ import org.gradle.api.tasks.testing.logging.TestLogEvent
 
 allprojects {
     group = 'me.lucko'
-    version = '1.10.197'
+    version = '1.10.198'
 }
 
 subprojects {

@@ -330,6 +330,13 @@ message ProfilerOverhead {
   uint64 slow_ticks_dropped = 19;
   uint64 slow_queue_overflows = 20;
   double slow_queue_max_ms = 21;
+  // Tick start + end callbacks, including time waiting for the collector lock.
+  double tick_hook_p99_upper_ms = 22;
+  uint64 tick_hook_count = 23;
+  uint64 tick_hook_ge_1ms = 24;
+  uint64 world_snapshot_count = 25;
+  double world_snapshot_max_ms = 26;
+  double world_snapshot_total_ms = 27;
 }
 
 message AutoCaptureState {

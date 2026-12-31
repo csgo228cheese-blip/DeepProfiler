@@ -140,6 +140,37 @@ public final class DeepProfileCollector {
 
     private int currentTick = -1;
     private long tickStartNanos = -1;
+    private long startHookCost;
+    private long hookCount;
+    private long hookGe1ms;
+    private long hookPairMax;
+    private final long[] hookMicros = new long[10001];
+    private long snapshotCount;
+    private long snapshotTotal;
+    private long snapshotMax;
+
+    private List<DeepWorldSnapshot> timedSnapshot(boolean detailed) {
+        long start = System.nanoTime();
+        try {
+            return this.bridge.snapshotWorlds(detailed);
+        } finally {
+            long elapsed = System.nanoTime() - start;
+            this.snapshotCount++;
+            this.snapshotTotal += elapsed;
+            this.snapshotMax = Math.max(this.snapshotMax, elapsed);
+        }
+    }
+
+    private double hookP99UpperMs() {
+        long rank = this.hookCount - this.hookCount / 100;
+        for (int i = 0; i < this.hookMicros.length; i++) {
+            rank -= this.hookMicros[i];
+            if (rank <= 0) {
+                return i / 1000.0d;
+            }
+        }
+        return this.hookPairMax / 1_000_000.0d;
+    }
     private int completedTicks;
     private long pendingChunkUnloads;
     private final Map<String, Long> pendingChunkUnloadsByWorld = new LinkedHashMap<>();
@@ -555,7 +586,7 @@ public final class DeepProfileCollector {
 
         if (this.config.worldTracking() && this.initialWorld.isEmpty() && this.bridge != null) {
             try {
-                this.initialWorld = this.bridge.snapshotWorlds(true);
+                this.initialWorld = timedSnapshot(true);
                 this.latestWorldSnapshots = this.initialWorld;
                 for (DeepWorldSnapshot snapshot : this.initialWorld) {
                     this.latestWorldCounts.put(snapshot.name(), new WorldCountsState(
@@ -573,7 +604,8 @@ public final class DeepProfileCollector {
                 this.cachedServerSettings = Collections.emptyMap();
             }
         }
-        addHookOverhead(System.nanoTime() - t0);
+        this.startHookCost = System.nanoTime() - t0;
+        addHookOverhead(this.startHookCost);
     }
 
     void onTickEnd(double durationMs) {
@@ -650,13 +682,14 @@ public final class DeepProfileCollector {
         if (this.config.worldTracking() && this.bridge != null) {
             long w0 = System.nanoTime();
             try {
-                if (this.completedTicks % this.config.worldSampleIntervalTicks() == 0) {
-                    List<DeepWorldSnapshot> snapshots = this.bridge.snapshotWorlds(false);
-                    recordWorldSampleLocked(snapshots, endNanos);
-                }
-                if (this.completedTicks % this.config.worldSnapshotIntervalTicks() == 0) {
-                    List<DeepWorldSnapshot> snapshots = this.bridge.snapshotWorlds(true);
-                    if (snapshots != null) {
+                boolean sample = this.completedTicks % this.config.worldSampleIntervalTicks() == 0;
+                boolean detailed = this.completedTicks % this.config.worldSnapshotIntervalTicks() == 0;
+                if (sample || detailed) {
+                    List<DeepWorldSnapshot> snapshots = timedSnapshot(detailed);
+                    if (sample) {
+                        recordWorldSampleLocked(snapshots, endNanos);
+                    }
+                    if (detailed && snapshots != null) {
                         this.latestWorldSnapshots = snapshots;
                     }
                 }
@@ -667,7 +700,19 @@ public final class DeepProfileCollector {
             }
         }
 
-        addHookOverhead(System.nanoTime() - t0);
+        long endCost = System.nanoTime() - t0;
+        addHookOverhead(endCost);
+        long pair = this.startHookCost + endCost;
+        this.startHookCost = 0;
+        this.hookCount++;
+        if (pair >= 1_000_000L) {
+            this.hookGe1ms++;
+        }
+        this.hookPairMax = Math.max(pair, this.hookPairMax);
+        long micros = (pair + 999L) / 1000L;
+        if (micros < this.hookMicros.length) {
+            this.hookMicros[(int) micros]++;
+        }
     }
 
     private SpikeCaptureBuilder snapshotSpike(long offsetMs, int tick, double durationMs, String trigger, boolean startBurst) {
@@ -1287,6 +1332,12 @@ public final class DeepProfileCollector {
                 .setParseDurationMs(this.parseTotalNanos / 1_000_000d)
                 .setJvmEventsRecorded(this.jvmEventsRecorded.get())
                 .setRingBufferCapacity(this.config.spikePreRollTicks())
+                .setTickHookP99UpperMs(hookP99UpperMs())
+                .setTickHookCount(this.hookCount)
+                .setTickHookGe1Ms(this.hookGe1ms)
+                .setWorldSnapshotCount(this.snapshotCount)
+                .setWorldSnapshotMaxMs(this.snapshotMax / 1_000_000d)
+                .setWorldSnapshotTotalMs(this.snapshotTotal / 1_000_000d)
                 .setWorldHookTotalMs(this.worldHookTotalNanos.get() / 1_000_000d)
                 .setGcHookTotalMs(this.gcHookTotalNanos.get() / 1_000_000d);
         overhead.setExportDurationMs((System.nanoTime() - exportStart) / 1_000_000d);
