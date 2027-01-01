@@ -27,6 +27,7 @@ import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.SpawnCategory;
 import org.bukkit.event.EventHandler;
@@ -60,6 +61,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Bukkit/Paper implementation of the deep profiling platform hooks.
@@ -175,11 +177,21 @@ final class BukkitDeepPlatformBridge implements DeepPlatformBridge, Listener {
         }
     }
 
+    // Bounded by the EntityType enum. Never retain entities or worlds here.
+    private static final Map<EntityType, String> TYPE_LABELS = new ConcurrentHashMap<>();
+
     private static String entityType(Entity entity) {
+        EntityType type = entity.getType();
+        String cached = TYPE_LABELS.get(type);
+        if (cached != null) {
+            return cached;
+        }
         try {
-            return entity.getType().getKey().toString();
+            String label = type.getKey().toString();
+            TYPE_LABELS.putIfAbsent(type, label);
+            return label;
         } catch (Throwable t) {
-            return entity.getType().name().toLowerCase(Locale.ROOT);
+            return type.name().toLowerCase(Locale.ROOT);
         }
     }
 
@@ -189,16 +201,22 @@ final class BukkitDeepPlatformBridge implements DeepPlatformBridge, Listener {
         List<DeepWorldSnapshot> result = new ArrayList<>();
         for (World world : server.getWorlds()) {
             try {
+                if (!includeEntityTypes) {
+                    // The count series consumes only scalar values. Avoid constructing
+                    // CraftPlayer lists and looking up names on the periodic path.
+                    result.add(DeepWorldSnapshot.counts(world.getName(), world.getEnvironment().name(),
+                            world.getPlayerCount(), world.getEntityCount(), world.getTileEntityCount(),
+                            world.getChunkCount()));
+                    continue;
+                }
                 Map<String, Integer> types = new LinkedHashMap<>();
-                if (includeEntityTypes) {
-                    for (Entity entity : world.getEntities()) {
-                        if (entity == null) {
-                            continue;
-                        }
-                        String key = entityType(entity);
-                        Integer count = types.get(key);
-                        types.put(key, count == null ? 1 : count + 1);
+                for (Entity entity : world.getEntities()) {
+                    if (entity == null) {
+                        continue;
                     }
+                    String key = entityType(entity);
+                    Integer count = types.get(key);
+                    types.put(key, count == null ? 1 : count + 1);
                 }
                 List<String> playerNames = new ArrayList<>();
                 for (Player player : world.getPlayers()) {

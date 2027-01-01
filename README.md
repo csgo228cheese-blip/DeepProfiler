@@ -48,9 +48,9 @@ Full flag/command/CLI reference: **[docs/REFERENCE.md](docs/REFERENCE.md)**.
 
 ## Install
 
-1. Download `DeepProfiler-1.10.198.jar` (plugin) and `DeepProfiler-CLI-1.10.198.jar` (CLI)
+1. Download `DeepProfiler-1.10.199.jar` (plugin) and `DeepProfiler-CLI-1.10.199.jar` (CLI)
    from [Releases](https://github.com/csgo228cheese-blip/DeepProfiler/releases/latest).
-2. Put the plugin in `plugins/DeepProfiler-1.10.198.jar`. Remove any other jar that
+2. Put the plugin in `plugins/DeepProfiler-1.10.199.jar`. Remove any other jar that
    declares plugin name `spark` and make sure `plugins/update/` is empty.
 3. Start the server with the Paper flag:
 
@@ -61,8 +61,8 @@ Full flag/command/CLI reference: **[docs/REFERENCE.md](docs/REFERENCE.md)**.
 4. Verify `logs/latest.log` contains:
 
    ```text
-   [spark] Loading server plugin spark v1.10.198
-   [spark] Enabling spark v1.10.198
+   [spark] Loading server plugin spark v1.10.199
+   [spark] Enabling spark v1.10.199
    [spark] Using Paper ServerTickStartEvent for tick monitoring
    [spark] Starting background profiler...
    ```
@@ -81,11 +81,11 @@ Start a 30-second profile and inspect it:
 The profile is written to `plugins/spark/profile-<time>.sparkprofile`. Analyse it:
 
 ```bash
-java -jar DeepProfiler-CLI-1.10.198.jar summary plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.199.jar summary plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
   --window 15 --top 15 --json report.json --markdown report.md
-java -jar DeepProfiler-CLI-1.10.198.jar timeline plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.199.jar timeline plugins/spark/profile-2026-12-24_01.51.38.sparkprofile \
   --json timeline.json
-java -jar DeepProfiler-CLI-1.10.198.jar diff old.sparkprofile new.sparkprofile \
+java -jar DeepProfiler-CLI-1.10.199.jar diff old.sparkprofile new.sparkprofile \
   --window 60 --top 20 --json diff.json --markdown diff.md
 ```
 
@@ -171,9 +171,9 @@ or background/auto-captured profile.
 ### Heap analysis
 
 ```bash
-java -Xmx5G -jar DeepProfiler-CLI-1.10.198.jar heap summary heapdump.hprof --top 20 \
+java -Xmx5G -jar DeepProfiler-CLI-1.10.199.jar heap summary heapdump.hprof --top 20 \
   --profile alloc.sparkprofile --json heap.json --markdown heap.md
-java -Xmx5G -jar DeepProfiler-CLI-1.10.198.jar heap diff old.hprof new.hprof \
+java -Xmx5G -jar DeepProfiler-CLI-1.10.199.jar heap diff old.hprof new.hprof \
   --top 20 --json heap-diff.json --markdown heap-diff.md
 ```
 
@@ -245,8 +245,8 @@ supported (pass an uncompressed dump).
 
 Outputs:
 
-- `spark-bukkit/build/libs/DeepProfiler-1.10.198.jar` (plugin; put in `plugins/`)
-- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.198.jar` (CLI)
+- `spark-bukkit/build/libs/DeepProfiler-1.10.199.jar` (plugin; put in `plugins/`)
+- `spark-deep-cli/build/libs/DeepProfiler-CLI-1.10.199.jar` (CLI)
 
 `spark-common` compiles for Java 8, `spark-bukkit` for Java 25 (Paper 26.3), and
 `spark-deep-cli` for Java 17. Tested with JDK 25.0.5.1.

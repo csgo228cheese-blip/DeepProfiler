@@ -20,6 +20,7 @@
 
 package me.lucko.spark.common.sampler.deep;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,8 +47,16 @@ public final class DeepWorldSnapshot {
         this.entities = entities;
         this.tileEntities = tileEntities;
         this.chunks = chunks;
-        this.entityTypes = Collections.unmodifiableMap(new LinkedHashMap<>(entityTypes));
-        this.playerNames = Collections.unmodifiableList(playerNames);
+        this.entityTypes = entityTypes.isEmpty() ? Collections.emptyMap() :
+                Collections.unmodifiableMap(new LinkedHashMap<>(entityTypes));
+        this.playerNames = playerNames.isEmpty() ? Collections.emptyList() :
+                Collections.unmodifiableList(new ArrayList<>(playerNames));
+    }
+
+    public static DeepWorldSnapshot counts(String name, String environment, int players, int entities,
+                                           int tileEntities, int chunks) {
+        return new DeepWorldSnapshot(name, environment, players, entities, tileEntities, chunks,
+                Collections.emptyMap(), Collections.emptyList());
     }
 
     public String name() {

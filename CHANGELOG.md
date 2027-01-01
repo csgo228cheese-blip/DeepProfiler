@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.199 — 2027-01-01
+
+- Use Paper's player count for count-only world samples. Full snapshots still
+  record names, types and exact block entity counts on the server thread.
+- Reuse immutable entity type labels across snapshots and event callbacks.
+- Copy name lists when publishing detailed snapshots to preserve their contents.
+
 ## 1.10.198 — 2026-12-31
 
 - Share one detailed world snapshot when the count and detail intervals coincide.

@@ -33,6 +33,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class DeepAnalysisTest {
 
+    @Test
+    void countOnlySamplesKeepTotalsAndDetailedSnapshotsOwnNames() {
+        DeepWorldSnapshot counts = DeepWorldSnapshot.counts("world", "NORMAL", 24, 315, 92, 620);
+        assertEquals(24, counts.players());
+        assertEquals(315, counts.entities());
+        assertEquals(92, counts.tileEntities());
+        assertEquals(620, counts.chunks());
+        assertTrue(counts.playerNames().isEmpty());
+        assertTrue(counts.entityTypes().isEmpty());
+        List<String> names = new java.util.ArrayList<>();
+        names.add("first");
+        Map<String, Integer> types = new HashMap<>();
+        types.put("minecraft:pig", 2);
+        DeepWorldSnapshot detail = new DeepWorldSnapshot("world", "NORMAL", 1, 3, 0, 10, types, names);
+        names.clear();
+        types.clear();
+        assertEquals("first", detail.playerNames().get(0));
+        assertEquals(Integer.valueOf(2), detail.entityTypes().get("minecraft:pig"));
+    }
+
+
     private static final int PLUGIN = 0;
     private static final int HASHMAP = 1;
     private static final int SCHEDULER = 2;
