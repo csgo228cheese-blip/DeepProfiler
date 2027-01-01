@@ -125,11 +125,11 @@ public final class DeepProfileCollector {
     private final List<SparkDeepProtos.TimelineEvent> timeline = new ArrayList<>();
     private final ArrayDeque<SparkDeepProtos.TimelineEvent> recentEvents = new ArrayDeque<>();
     private final List<SparkDeepProtos.Marker> markers = new ArrayList<>();
-    private final List<SparkDeepProtos.WorldSample> worldSamples = new ArrayList<>();
+    private final List<WorldFrame> worldSamples = new ArrayList<>();
     private final List<SpikeCaptureBuilder> spikes = new ArrayList<>();
     private final List<SparkDeepProtos.TriggerRecord> triggers = new ArrayList<>();
 
-    private final Map<String, long[]> worldDeltas = new LinkedHashMap<>();
+    private Map<String, long[]> worldDeltas = new LinkedHashMap<>();
     private final Map<String, WorldCountsState> latestWorldCounts = new LinkedHashMap<>();
     private List<DeepWorldSnapshot> initialWorld = Collections.emptyList();
     private List<DeepWorldSnapshot> latestWorldSnapshots = Collections.emptyList();
@@ -476,7 +476,7 @@ public final class DeepProfileCollector {
             this.timeline.removeIf(event -> event.getOffsetMs() < cutoffOffsetMs);
             this.markers.removeIf(marker -> marker.getOffsetMs() < cutoffOffsetMs);
             this.gcEvents.removeIf(event -> event.getStartOffsetMs() < cutoffOffsetMs);
-            this.worldSamples.removeIf(sample -> sample.getOffsetMs() < cutoffOffsetMs);
+            this.worldSamples.removeIf(sample -> sample.offsetMs < cutoffOffsetMs);
             this.spikes.removeIf(spike -> spike.offsetMs < cutoffOffsetMs);
             this.triggers.removeIf(trigger -> trigger.getOffsetMs() < cutoffOffsetMs);
             Iterator<SparkDeepProtos.TimelineEvent> it = this.recentEvents.iterator();
@@ -839,46 +839,55 @@ public final class DeepProfileCollector {
 
     private void recordWorldSampleLocked(List<DeepWorldSnapshot> snapshots, long endNanos) {
         long offsetMs = Math.max(0L, (endNanos - this.startNanos) / 1_000_000L);
-        Map<String, SparkDeepProtos.WorldCounts.Builder> builders = new LinkedHashMap<>();
+        WorldFrame frame = new WorldFrame(offsetMs, snapshots, this.latestWorldCounts, this.worldDeltas);
+        // Ownership transfers under the collector lock. Future events use new arrays.
+        this.worldDeltas = new LinkedHashMap<>();
+        if (!frame.counts.isEmpty()) {
+            this.worldSamples.add(frame);
+        }
+    }
 
-        if (snapshots != null) {
-            for (DeepWorldSnapshot snapshot : snapshots) {
-                WorldCountsState state = new WorldCountsState(snapshot.players(), snapshot.entities(), snapshot.tileEntities(), snapshot.chunks());
-                this.latestWorldCounts.put(snapshot.name(), state);
-                builders.put(snapshot.name(), SparkDeepProtos.WorldCounts.newBuilder()
-                        .setPlayers(snapshot.players())
-                        .setEntities(snapshot.entities())
-                        .setTileEntities(snapshot.tileEntities())
-                        .setChunks(snapshot.chunks()));
+    // Keep the tick path free of protobuf generation. Each frame holds only
+    // immutable count values and the completed interval's private deltas.
+    static final class WorldFrame {
+        final long offsetMs;
+        private final Map<String, WorldCountsState> counts = new LinkedHashMap<>();
+        private final Map<String, long[]> deltas;
+
+        WorldFrame(long offsetMs, List<DeepWorldSnapshot> snapshots, Map<String, WorldCountsState> latest,
+                   Map<String, long[]> deltas) {
+            this.offsetMs = offsetMs;
+            this.deltas = deltas;
+            if (snapshots != null) {
+                for (DeepWorldSnapshot snapshot : snapshots) {
+                    WorldCountsState state = new WorldCountsState(snapshot.players(), snapshot.entities(),
+                            snapshot.tileEntities(), snapshot.chunks());
+                    latest.put(snapshot.name(), state);
+                    this.counts.put(snapshot.name(), state);
+                }
+            }
+            for (String world : deltas.keySet()) {
+                this.counts.putIfAbsent(world, latest.get(world));
             }
         }
 
-        for (Map.Entry<String, long[]> e : this.worldDeltas.entrySet()) {
-            String world = e.getKey();
-            long[] deltas = e.getValue();
-            SparkDeepProtos.WorldCounts.Builder builder = builders.get(world);
-            if (builder == null) {
-                WorldCountsState state = this.latestWorldCounts.get(world);
-                builder = SparkDeepProtos.WorldCounts.newBuilder();
+        SparkDeepProtos.WorldSample toProto() {
+            SparkDeepProtos.WorldSample.Builder sample = SparkDeepProtos.WorldSample.newBuilder().setOffsetMs(this.offsetMs);
+            for (Map.Entry<String, WorldCountsState> entry : this.counts.entrySet()) {
+                WorldCountsState state = entry.getValue();
+                SparkDeepProtos.WorldCounts.Builder builder = SparkDeepProtos.WorldCounts.newBuilder();
                 if (state != null) {
                     builder.setPlayers(state.players).setEntities(state.entities)
                             .setTileEntities(state.tileEntities).setChunks(state.chunks);
                 }
-                builders.put(world, builder);
+                long[] delta = this.deltas.get(entry.getKey());
+                if (delta != null) {
+                    builder.setChunksLoaded(delta[0]).setChunksUnloaded(delta[1])
+                            .setEntitiesSpawned(delta[2]).setEntitiesRemoved(delta[3]);
+                }
+                sample.putWorlds(entry.getKey(), builder.build());
             }
-            builder.setChunksLoaded(deltas[0])
-                    .setChunksUnloaded(deltas[1])
-                    .setEntitiesSpawned(deltas[2])
-                    .setEntitiesRemoved(deltas[3]);
-        }
-        this.worldDeltas.clear();
-
-        if (!builders.isEmpty()) {
-            SparkDeepProtos.WorldSample.Builder sample = SparkDeepProtos.WorldSample.newBuilder().setOffsetMs(offsetMs);
-            for (Map.Entry<String, SparkDeepProtos.WorldCounts.Builder> e : builders.entrySet()) {
-                sample.putWorlds(e.getKey(), e.getValue().build());
-            }
-            this.worldSamples.add(sample.build());
+            return sample.build();
         }
     }
 
@@ -1239,10 +1248,10 @@ public final class DeepProfileCollector {
         }
 
         // world samples
-        List<SparkDeepProtos.WorldSample> worldCopy = new ArrayList<>(this.worldSamples);
-        Collections.sort(worldCopy, Comparator.comparingLong(SparkDeepProtos.WorldSample::getOffsetMs));
-        for (SparkDeepProtos.WorldSample sample : worldCopy) {
-            data.addWorldSamples(sample);
+        List<WorldFrame> worldCopy = new ArrayList<>(this.worldSamples);
+        worldCopy.sort(Comparator.comparingLong(frame -> frame.offsetMs));
+        for (WorldFrame frame : worldCopy) {
+            data.addWorldSamples(frame.toProto());
         }
 
         // spikes
@@ -1561,7 +1570,7 @@ public final class DeepProfileCollector {
         }
     }
 
-    private static final class WorldCountsState {
+    static final class WorldCountsState {
         final int players;
         final int entities;
         final int tileEntities;

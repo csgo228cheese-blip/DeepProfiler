@@ -68,6 +68,33 @@ public class DeepProfileCollectorTest {
     }
 
     @Test
+    public void worldFramesKeepCountsAndDeltasUntilExport() {
+        java.util.Map<String, DeepProfileCollector.WorldCountsState> latest = new java.util.LinkedHashMap<>();
+        DeepWorldSnapshot old = DeepWorldSnapshot.counts("world", "NORMAL", 4, 5, 6, 7);
+        DeepWorldSnapshot next = DeepWorldSnapshot.counts("world", "NORMAL", 40, 50, 60, 70);
+        DeepProfileCollector.WorldFrame first = new DeepProfileCollector.WorldFrame(11,
+                Collections.singletonList(old), latest, Collections.emptyMap());
+        DeepProfileCollector.WorldFrame delta = new DeepProfileCollector.WorldFrame(22, null, latest,
+                Collections.singletonMap("world", new long[]{1, 2, 3, 4}));
+        DeepProfileCollector.WorldFrame last = new DeepProfileCollector.WorldFrame(33,
+                Collections.singletonList(next), latest, Collections.singletonMap("other", new long[]{5, 6, 7, 8}));
+        assertEquals(11, first.toProto().getOffsetMs());
+        assertEquals(0, first.toProto().getWorldsOrThrow("world").getChunksLoaded());
+        SparkDeepProtos.WorldCounts counts = delta.toProto().getWorldsOrThrow("world");
+        assertEquals(4, counts.getPlayers());
+        assertEquals(5, counts.getEntities());
+        assertEquals(6, counts.getTileEntities());
+        assertEquals(7, counts.getChunks());
+        assertEquals(1, counts.getChunksLoaded());
+        assertEquals(2, counts.getChunksUnloaded());
+        assertEquals(3, counts.getEntitiesSpawned());
+        assertEquals(4, counts.getEntitiesRemoved());
+        assertEquals(40, last.toProto().getWorldsOrThrow("world").getPlayers());
+        assertEquals(8, last.toProto().getWorldsOrThrow("other").getEntitiesRemoved());
+        assertEquals(last.toProto(), last.toProto());
+    }
+
+    @Test
     public void testExecutionTimelineAndSlowTick(@TempDir Path dir) throws Exception {
         try (TestSparkPlugin plugin = new TestSparkPlugin(dir)) {
             SparkPlatform platform = plugin.platform();

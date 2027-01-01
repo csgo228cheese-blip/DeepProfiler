@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.200 — 2027-01-01
+
+- Build world sample protobufs during export. Keep the original tick timestamps,
+  per-world counts and interval deltas, including events for unloaded worlds.
+
 ## 1.10.199 — 2027-01-01
 
 - Use Paper's player count for count-only world samples. Full snapshots still
