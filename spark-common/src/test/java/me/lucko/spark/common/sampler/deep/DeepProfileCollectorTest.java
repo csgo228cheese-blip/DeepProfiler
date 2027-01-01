@@ -282,6 +282,47 @@ public class DeepProfileCollectorTest {
     }
 
     @Test
+    public void completedBurstsStopRequestingThreadDumps(@TempDir Path dir) throws Exception {
+        try (TestSparkPlugin plugin = new TestSparkPlugin(dir)) {
+            java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+            ThreadDumper counting = new ThreadDumper() {
+                @Override public ThreadInfo[] dumpThreads(java.lang.management.ThreadMXBean bean) {
+                    calls.incrementAndGet();
+                    return new ThreadInfo[0];
+                }
+                @Override public boolean isThreadIncluded(long id, String name) {
+                    return true;
+                }
+                @Override public SparkSamplerProtos.SamplerMetadata.ThreadDumper getMetadata() {
+                    return ThreadDumper.ALL.getMetadata();
+                }
+            };
+            DeepProfileConfig config = DeepProfileConfig.defaults().spikeThresholdMs(100)
+                    .spikeBurstEnabled(true).spikeBurstDurationMs(120).spikeBurstIntervalMs(5);
+            DeepProfileCollector collector = new DeepProfileCollector(plugin.platform(), config,
+                    SamplerMode.EXECUTION, "wall", 4.0d, false, false, false, -1,
+                    counting, ThreadGrouper.BY_POOL.get(), "java", null);
+            collector.start();
+            try {
+                for (int tick = 1; tick <= 3; tick++) {
+                    int before = calls.get();
+                    collector.onTickStart(tick);
+                    collector.onTickEnd(155.0d);
+                    Thread.sleep(250L);
+                    int after = calls.get();
+                    assertTrue(after > before);
+                    // The collector is still running. Counting stored samples alone
+                    // would miss an expired task that still requests JVM dumps.
+                    Thread.sleep(100L);
+                    assertEquals(after, calls.get());
+                }
+            } finally {
+                collector.stop(false);
+            }
+        }
+    }
+
+    @Test
     public void testSpikeBurst(@TempDir Path dir) throws Exception {
         try (TestSparkPlugin plugin = new TestSparkPlugin(dir)) {
             SparkPlatform platform = plugin.platform();

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.201 — 2027-01-01
+
+- Cancel the thread dump task when each spike burst ends. Previously it kept
+  requesting JVM thread dumps until the profile stopped.
+- Space burst samples by a fixed delay and skip expired work after long pauses.
+
 ## 1.10.200 — 2027-01-01
 
 - Build world sample protobufs during export. Keep the original tick timestamps,

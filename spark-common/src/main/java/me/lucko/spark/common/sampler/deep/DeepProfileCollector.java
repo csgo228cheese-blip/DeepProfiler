@@ -997,7 +997,13 @@ public final class DeepProfileCollector {
         this.spikeBurstsStarted.incrementAndGet();
 
         final ThreadMXBean threadBean = ManagementFactory.getThreadMXBean();
-        ScheduledFuture<?> samplerTask = this.burstExecutor.scheduleAtFixedRate(() -> {
+        final long started = System.nanoTime();
+        // A delayed sample must not generate a catch-up storm, nor continue
+        // calling ThreadMXBean after its results have stopped being consumed.
+        burst.samplerTask = this.burstExecutor.scheduleWithFixedDelay(() -> {
+            if (burst.finished || System.nanoTime() - started >= TimeUnit.MILLISECONDS.toNanos(burst.durationMs)) {
+                return;
+            }
             try {
                 // Dumping every thread at the burst interval adds load exactly when
                 // the server is lagging. When --thread * is active, limit the burst
@@ -1008,7 +1014,7 @@ public final class DeepProfileCollector {
                 burst.error = t.toString();
             }
         }, 0L, burst.intervalMs, TimeUnit.MILLISECONDS);
-        this.burstFutures.add(samplerTask);
+        this.burstFutures.add(burst.samplerTask);
 
         ScheduledFuture<?> endTask = this.burstExecutor.schedule(() -> finishBurst(burst, true),
                 burst.durationMs, TimeUnit.MILLISECONDS);
@@ -1031,9 +1037,15 @@ public final class DeepProfileCollector {
             if (this.activeBurst == burst) {
                 this.activeBurst = null;
             }
+            if (burst.samplerTask != null) {
+                burst.samplerTask.cancel(false);
+                this.burstFutures.remove(burst.samplerTask);
+                burst.samplerTask = null;
+            }
             if (burst.endTask != null) {
                 burst.endTask.cancel(false);
                 this.burstFutures.remove(burst.endTask);
+                burst.endTask = null;
             }
         }
     }
@@ -1639,9 +1651,10 @@ public final class DeepProfileCollector {
         long actualDurationMs;
         long threadSamples;
         boolean complete;
-        boolean finished;
+        volatile boolean finished;
         boolean truncated;
-        String error;
+        volatile String error;
+        ScheduledFuture<?> samplerTask;
         ScheduledFuture<?> endTask;
 
         SpikeBurstBuilder(long startOffsetMs, long durationMs, int intervalMs) {
